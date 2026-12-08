@@ -315,9 +315,10 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   browser, before data/settings.json named this one: done starts it again in a new tab of
   Chrome on Browser 2 (macOS)." One that may have been sent already is sent to look there, in
   the browser it paused in, and never offered a new tab, which could apply twice. A pause for
-  the named browser itself (not connected) has no tab anywhere and is not one of these. A paused job goes on in its tab only
-  in the browser it paused in: after the setting changed, it starts again in a new tab of the
-  browser used now, as a new application under the day's limits.
+  the named browser itself (not connected) has no tab anywhere and is not one of these. A
+  paused job goes on in its tab only in the browser it paused in: after the setting changed, it
+  starts again in a new tab of the browser used now, as a new application under the day's
+  limits.
 - Several `claude -p --chrome` workers can each drive a tab of their own in one Chrome at the
   same time (checked on 2026-11-18 with three).
 - Only one worker at a time may use LinkedIn: a lock file the LinkedIn worker holds for each
@@ -341,9 +342,9 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   its tab left open, until `hunt available` finds the user free, from signals on their own
   computer in this order: at the computer (a key or the mouse in the last 3 minutes, the screen
   not locked), then a reply in the chat in the last 10 minutes (asked with the Chrome Remote
-  Desktop link when set up, or, with a browser named, with that browser's name), then a call the hunt held in their Google Calendar now, or the
-  night hours from the summary hour to the morning hour, both of which hold, as does anything
-  else. A signal that cannot be read counts as not known, and the next one is read. With
+  Desktop link when set up, or, with a browser named, with that browser's name), then a call
+  the hunt held in their Google Calendar now, or the night hours from the summary hour to the
+  morning hour, both of which hold, as does anything else. A signal that cannot be read counts as not known, and the next one is read. With
   `chrome_browser` set, the tabs may be on another computer, so this computer's keyboard, mouse
   and lock are not read: only the chat reply asks, and a call or the night still hold. `hunt
   watch` looks every 20 minutes during the day and has the chat ask once the user is free; the

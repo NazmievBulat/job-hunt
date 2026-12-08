@@ -13,12 +13,12 @@ person anything:
 4. **Night:** the hours from the summary hour to the morning hour. Hold.
 
 Otherwise the person is away: hold. A signal that cannot be read is "not known", and the next
-one is read.
+one is read. Busy, night and away all hold, so no model is started to read the calendar: the
+calls the hunt itself put there are the busy times it knows.
 
 With the settings' `chrome_browser`, the tabs are in that browser, maybe on another computer,
 so this computer's keyboard, mouse and lock say nothing of whether the person can reach them:
-step 1 is left out, and only a reply in the chat (from wherever the person is) asks. Busy, night and away all hold, so no model is started to read the calendar: the
-calls the hunt itself put there are the busy times it knows.
+step 1 is left out, and only a reply in the chat (from wherever the person is) asks.
 """
 
 from __future__ import annotations

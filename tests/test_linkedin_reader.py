@@ -193,20 +193,36 @@ def test_an_item_of_another_list_is_refused_however_the_list_is_read(tmp_path: P
     # A button and nothing else, or a button of the item's own name.
     'list [ref_3]\n listitem [ref_10]\n  button [ref_11]\n   generic "Sounds good" [ref_22]',
     'list [ref_3]\n listitem "Interested" [ref_10]\n  button "Interested" [ref_11]',
-    # Cut short at the item, which may hold more than the read shows.
+    # A named item that is a button and nothing else, whatever the names.
+    'list [ref_3]\n listitem "Sounds good!" [ref_10]\n  button "Sounds good" [ref_11]',
+    # Two buttons: the answers under a recruiter's message, read where no link of the list shows.
+    'list [ref_40]\n listitem [ref_10]\n  generic "Are you free?" [ref_48]\n  button "Interested" [ref_49]\n'
+    '  button "Not interested" [ref_50]',
+    # Cut short anywhere, which may have left out what tells the list apart.
     'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n[output truncated at 50000 of 81234 characters.]',
     'list [ref_3]\n listitem [ref_10]\n[truncated at 10000 elements — page is very large; use a refId]',
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n listitem [ref_12]\n[output truncated at 9]',
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n  [output truncated at 9]',
+    # A blank line inside the item does not end it.
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n\n  link "x" [ref_23]',
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n\n  textbox "Reply" [ref_23]',
+    # Indented by anything but spaces, as read_page never indents: its levels cannot be told.
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n\t\tlink "x" [ref_23]',
+    'list [ref_3]\n listitem [ref_10]\n\u00a0 generic "Ada" [ref_22]',
+    # A role written in capitals is the same role.
+    'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n listitem [ref_12]\n  Link "x" [ref_23]',
+    'NAVIGATION [ref_2]\n list [ref_3]\n  listitem [ref_10]\n   generic "Ada Example" [ref_22]',
 ])
 def test_an_item_is_refused_when_its_read_shows_it_is_no_conversation(tmp_path: Path, read: str) -> None:
     assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", read))))
 
 
-def test_an_item_with_a_name_of_its_own_beside_its_button_is_a_conversation(tmp_path: Path) -> None:
-    read = 'list [ref_3]\n listitem "Ada Example Nov 19" [ref_10]\n  button "Open the options" [ref_11]'
-    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", read)))) is None
-    # A read cut short after the item, not inside it, leaves it whole.
-    cut = 'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n listitem [ref_12]\n[output truncated at 9]'
-    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", cut)))) is None
+def test_an_item_that_shows_more_than_its_one_button_is_a_conversation(tmp_path: Path) -> None:
+    for read in ('list [ref_3]\n listitem "Ada Example Nov 19" [ref_10]\n  generic "Hi" [ref_22]\n'
+                 '  button "Open the options" [ref_11]',
+                 'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n\n  button "Open the options" [ref_11]',
+                 'LIST [ref_3]\n ListItem [ref_10]\n  generic "Ada Example" [ref_22]'):
+        assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", read)))) is None, read
 
 
 def test_a_click_by_place_on_the_screen_is_refused(tmp_path: Path) -> None:

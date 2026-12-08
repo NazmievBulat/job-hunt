@@ -21,7 +21,9 @@ button. So an item is refused when anything above it is navigation, a banner, a 
 toolbar, a dialog, a form or another list item; when it is in no list the read shows; when it
 or any item of its list holds a link (the site's navigation, and the messages of the open
 conversation, each group of which names its sender by a link to their profile); when it holds a
-box to write in; and when it is a button and nothing else (a suggested reply, "Interested").
+box to write in; when it is buttons and nothing else, or holds more than one (a suggested reply,
+the "Interested" and "Not interested" under a recruiter's message); and when the read was cut
+short, which may have left out the link that tells a list apart.
 
 Claude Code runs it before each call of the tool, with the call as JSON on stdin; exit code 2
 refuses the call and tells the model why on stderr. Anything it cannot read is refused too.
@@ -105,14 +107,20 @@ def role(line: str) -> str | None:
     return words[0] if words else None
 
 
-def _lines(structure: str) -> list[tuple[int, str | None, bool, str]]:
-    """Each line of a read once its quoted text is `""`: its indentation, its role, whether it has a
-    name (a quoted text right after the role) and the line."""
+def _lines(structure: str) -> list[tuple[int, str | None, bool, str]] | None:
+    """Each line of a read once its quoted text is `""`, blank ones left out: its indentation, its
+    role in lower case, whether it has a name (a quoted text right after the role) and the line.
+    None when a line is indented by anything but spaces, which read_page never does."""
     lines = []
     for line in structure.splitlines():
-        stripped = line.lstrip(" ")
+        stripped = line.lstrip()
+        if not stripped:
+            continue
+        if line[:len(line) - len(stripped)].strip(" "):
+            return None
         named = re.match(r'[A-Za-z-]+ ""', stripped) is not None
-        lines.append((len(line) - len(stripped), role(line), named, line))
+        found = role(line)
+        lines.append((len(line) - len(stripped), found.lower() if found else None, named, line))
     return lines
 
 
@@ -141,14 +149,15 @@ def _list_of(lines: list[tuple[int, str | None, bool, str]], at: int) -> int | N
 
 
 def _is_a_button(lines: list[tuple[int, str | None, bool, str]], at: int, names: list[str | None]) -> bool:
-    """Whether the item on line `at` is a button and nothing else: a button in it has the item's own
-    name, or the item has none and everything named in it is inside a button."""
+    """Whether the item on line `at` is buttons and nothing else: it holds more than one (the
+    answers under a recruiter's message), a button in it has the item's own name, or everything
+    named in it, besides the item's own name, is inside a button."""
     inside = _subtree(lines, at)
     buttons = [number for number in inside if lines[number][1] == "button"]
     if not buttons:
         return False
-    if names[at] is not None:
-        return any(names[number] == names[at] for number in buttons)
+    if len(buttons) > 1 or names[at] is not None and any(names[number] == names[at] for number in buttons):
+        return True
     in_buttons = {number for button in buttons for number in [button, *_subtree(lines, button)]}
     return all(number in in_buttons for number in inside if lines[number][2])
 
@@ -158,6 +167,8 @@ def _names(read: str, structure: str) -> list[str | None]:
     texts = iter(QUOTED.findall(read))
     names: list[str | None] = []
     for line in structure.splitlines():
+        if not line.strip():
+            continue
         quoted = [next(texts) for _ in range(line.count('""'))]
         names.append(quoted[0] if quoted and re.match(r'[A-Za-z-]+ ""', line.lstrip(" ")) else None)
     return names
@@ -180,10 +191,17 @@ def is_conversation(ref: str, reads: list[tuple[str, str]]) -> bool:
                 return False
             continue
         lines = _lines(structure)
+        if lines is None:
+            # Laid out as read_page never lays a read out: its levels cannot be told.
+            if ref in REF.findall(read):
+                return False
+            continue
         at = [number for number, line in enumerate(lines) if REF.findall(line[3]) == [ref]]
         if not at:
             continue
-        if tool != PAGE_READERS[0]:
+        # A read cut short may have left out what tells the list apart (a message's link to its
+        # sender), and a find shows no list.
+        if tool != PAGE_READERS[0] or any(TRUNCATED.match(line[3].lstrip()) for line in lines):
             return False
         names = _names(read, structure)
         return all(_is_conversation(lines, number, names) for number in at)
@@ -194,10 +212,6 @@ def _is_conversation(lines: list[tuple[int, str | None, bool, str]], at: int, na
     if lines[at][1] != "listitem":
         return False
     inside = _subtree(lines, at)
-    after = (inside[-1] if inside else at) + 1
-    # An item that runs to where the read was cut may hold more than it shows.
-    if after < len(lines) and TRUNCATED.match(lines[after][3]):
-        return False
     the_list = _list_of(lines, at)
     if the_list is None or any(lines[number][1] in WRITES for number in inside) or _is_a_button(lines, at, names):
         return False

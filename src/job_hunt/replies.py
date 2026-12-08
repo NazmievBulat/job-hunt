@@ -46,7 +46,9 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import shlex
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
@@ -55,9 +57,10 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from job_hunt.apply import CHROME_TOOLS, browser_argument
+from job_hunt.apply import CHROME_TOOLS, browser_argument, browser_now
+from job_hunt.click_guard import COMPUTER
 from job_hunt.finder import ONLY_NAMED_TOOLS, PageError, page_text_and_kind
-from job_hunt.jobs import JobsList
+from job_hunt.jobs import JobsList, clean_link
 from job_hunt.linkedin_lock import LinkedInLock
 from job_hunt.questions import log_failure
 from job_hunt.settings import SettingsError, read_settings
@@ -79,9 +82,18 @@ DRAFT_GMAIL_TOOLS = (GMAIL_THREAD, "mcp__claude_ai_Gmail__create_draft")
 # An offer made again replaces its earlier Gmail draft.
 OFFER_GMAIL_TOOLS = (*DRAFT_GMAIL_TOOLS, "mcp__claude_ai_Gmail__delete_draft")
 SEND_GMAIL_TOOLS = (GMAIL_THREAD, "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__delete_draft")
-# Reading LinkedIn types and clicks nothing: no computer (it types and clicks too), no form_input, no
-# file_upload. A stranger's message, read with nobody watching, cannot make it send.
-READ_CHROME_TOOLS = tuple(tool for tool in CHROME_TOOLS if not tool.endswith(("computer", "form_input", "file_upload")))
+# Reading LinkedIn types nothing: no form_input, no file_upload. It clicks, as LinkedIn's list of
+# conversations has no links: a conversation opens only by a click on it. The computer tool that
+# clicks also types, so the run's hook (`READ_GUARD`, `job_hunt.click_guard`) lets through only
+# its plain clicks, scrolling and looking. A stranger's message, read with nobody watching,
+# cannot make it type or send.
+# Named one by one, not as the apply workers' list less some: a tool added there is not the reader's.
+READ_CHROME_TOOLS = tuple(f"mcp__claude-in-chrome__{name}" for name in (
+    "list_connected_browsers", "select_browser", "tabs_context_mcp", "tabs_create_mcp", "navigate", "read_page",
+    "get_page_text", "find", "computer",
+))
+READ_GUARD = {"hooks": {"PreToolUse": [{"matcher": COMPUTER, "hooks": [
+    {"type": "command", "command": f"{shlex.quote(sys.executable)} -I -m job_hunt.click_guard"}]}]}}
 # Sending types and clicks; it uploads only the resume a reply offering times goes out with.
 SEND_CHROME_TOOLS = tuple(tool for tool in CHROME_TOOLS if not tool.endswith("file_upload"))
 UPLOAD_TOOL = "mcp__claude-in-chrome__file_upload"
@@ -265,7 +277,9 @@ def job_of(jobs: JobsList, message: Message) -> int | None:
     """The job the message is about: the one of its posting link, else the one job of its company."""
     if message.job_link:
         try:
-            job = jobs.job_of_link(message.job_link)
+            # A recruiter's link to a posting often carries a source tag (`?source=LinkedIn`), which
+            # keeps it as given in the lookup: its cleaned address is the posting's own.
+            job = jobs.job_of_link(message.job_link) or jobs.job_of_link(clean_link(message.job_link))
         except ValueError:
             job = None
         if job is not None:
@@ -830,15 +844,16 @@ def recover_sends(threads: Threads, data: Path) -> None:
 
 
 def send_reply(threads: Threads, root: Path, thread: int, *, run: Run, lock: LinkedInLock,
-               sleep: Callable[[float], None], browser: str | None = None) -> Thread:
-    """Send the reply as the person approved it, once. `browser` is the settings' chrome_browser."""
+               sleep: Callable[[float], None], browser: str | None | Callable[[], str | None] = None) -> Thread:
+    """Send the reply as the person approved it, once. `browser` is the settings' chrome_browser,
+    or what reads it once the LinkedIn lock is held."""
     # Held while sending, so a thread `sending` with the lock free is a dead run's.
     with _locked(root / "data" / "send.lock"):
         return _send_reply(threads, root, thread, run, lock, sleep, browser)
 
 
 def _send_reply(threads: Threads, root: Path, thread: int, run: Run, lock: LinkedInLock,
-                sleep: Callable[[float], None], browser: str | None) -> Thread:
+                sleep: Callable[[float], None], browser: str | None | Callable[[], str | None]) -> Thread:
     found = _waiting(threads, thread, "drafted", "unsure")
     report = folder(root, thread) / "sent.json"
     report.unlink(missing_ok=True)
@@ -848,7 +863,8 @@ def _send_reply(threads: Threads, root: Path, thread: int, run: Run, lock: Linke
     def send() -> None:
         nonlocal failure
         try:
-            run(send_command(found, found.reply or "", root, browser=browser))
+            # Read here, under the lock and after the wait for it.
+            run(send_command(found, found.reply or "", root, browser=browser_now(browser)))
         except ReplyError as error:
             failure = str(error)
 
@@ -876,17 +892,19 @@ def _send_reply(threads: Threads, root: Path, thread: int, run: Run, lock: Linke
 
 
 def read_command(after: datetime, out: Path, *, browser: str | None = None) -> list[str]:
-    """With `browser`, the settings' chrome_browser, LinkedIn is read only in that browser."""
+    """With `browser`, the settings' chrome_browser, LinkedIn is read only in that browser. Each
+    call of the computer tool goes through `READ_GUARD`'s hook first."""
     arguments = {"after": after.isoformat(), "out": str(out), **browser_argument(browser)}
     return ["claude", "--chrome", "-p", f"/{READ_SKILL} {json.dumps(arguments)}", "--model", MODEL, *ONLY_NAMED_TOOLS,
-            "--allowedTools", ",".join([*READ_CHROME_TOOLS, f"Edit({_rule(out)})"])]
+            "--allowedTools", ",".join([*READ_CHROME_TOOLS, f"Edit({_rule(out)})"]),
+            "--settings", json.dumps(READ_GUARD)]
 
 
 def read_linkedin(threads: Threads, jobs: JobsList, root: Path, *, run: Run, lock: LinkedInLock,
                   sleep: Callable[[float], None], clock: Callable[[], datetime] = _now,
-                  browser: str | None = None) -> int:
+                  browser: str | None | Callable[[], str | None] = None) -> int:
     """Read the new LinkedIn messages under the lock; return how many threads are new. `browser`
-    is the settings' chrome_browser."""
+    is the settings' chrome_browser, or what reads it once the lock is held."""
     out = root / "data" / "linkedin-messages.json"
     found: dict[str, Any] = {}
 
@@ -895,7 +913,7 @@ def read_linkedin(threads: Threads, jobs: JobsList, root: Path, *, run: Run, loc
         found["started"] = clock()
         found["after"] = threads.last_read("linkedin") or found["started"] - FIRST_READ
         out.unlink(missing_ok=True)
-        run(read_command(found["after"], out, browser=browser))
+        run(read_command(found["after"], out, browser=browser_now(browser)))
         try:
             found["data"] = json.loads(out.read_text())
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError) as error:

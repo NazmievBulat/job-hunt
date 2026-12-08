@@ -26,6 +26,7 @@ from job_hunt.replies import (
 )
 from job_hunt.settings import Settings
 from job_hunt.watch import linkedin_due, watch
+from alert_skill import AlertSkill
 from movable_clock import MovableClock
 from only_named_tools import assert_only_named_tools
 
@@ -191,16 +192,28 @@ def test_a_company_with_two_jobs_links_the_thread_to_neither(threads: Threads, j
     assert threads.get(thread).job is None
 
 
+@pytest.mark.parametrize("link", ["https://jobs.example.com/2?source=LinkedIn", "https://jobs.example.com/2?src=email",
+                                  "https://jobs.example.com/2?gh_src=abc"])
+def test_a_posting_link_with_a_source_tag_finds_its_job_among_its_companys(
+    threads: Threads, jobs: JobsList, link: str
+) -> None:
+    jobs.add(_found(1, company="Example Labs"))
+    job = jobs.add(_found(2, company="Example Labs"))
+    thread, = _saved(threads, jobs, _email(1, job_link=link))
+    assert threads.get(thread).job == job
+
+
 def test_the_finder_saves_the_recruiter_emails_it_read_and_reads_them_from_the_last_time(
     project: Path, jobs: JobsList, threads: Threads, clock: MovableClock
 ) -> None:
     out = project / "data" / "found-jobs.json"
     arguments: list[dict] = []
 
+    skill = AlertSkill({"emails": 0, "jobs": [], "recruiter_emails": [_email(1)], "linkedin_notifications": 0})
+
     def run(command: list[str]) -> None:
         arguments.append(_prompt(command, ALERTS_SKILL))
-        out.write_text(json.dumps({"emails": 0, "jobs": [], "recruiter_emails": [_email(1)],
-                                   "linkedin_notifications": 0}))
+        skill(command)
 
     messages = EmailMessages(threads, jobs)
     find(SETTINGS, jobs, project / "jobs", out, run=run, fetch=no_fetch, clock=clock, messages=messages)
@@ -212,7 +225,7 @@ def test_the_finder_saves_the_recruiter_emails_it_read_and_reads_them_from_the_l
 
 
 def test_the_finder_without_messages_asks_for_none() -> None:
-    command = skill_command(MORNING, [], Path("data/found-jobs.json"))
+    command = skill_command(MORNING, Path("data/found-jobs.json"))
     assert "messages_after" not in _prompt(command, ALERTS_SKILL)
 
 
@@ -451,14 +464,20 @@ def test_a_linkedin_reply_is_given_the_browser_the_settings_name_and_an_email_no
 # Reading LinkedIn
 
 
-def test_the_linkedin_reader_has_no_tool_that_types_or_clicks(tmp_path: Path) -> None:
+def test_the_linkedin_reader_clicks_only_through_its_guard_and_has_no_tool_that_fills_or_scripts(
+    tmp_path: Path,
+) -> None:
     # It reads strangers' messages with nobody watching: a message must not be able to make it send.
+    # It clicks, as the list of conversations has no links; the computer tool goes through the hook.
     command = read_command(datetime(2026, 11, 18, tzinfo=UTC), tmp_path / "out.json")
     tools = command[command.index("--allowedTools") + 1].split(",")
     assert "mcp__claude-in-chrome__navigate" in tools
     assert_only_named_tools(command)
-    assert "mcp__claude-in-chrome__get_page_text" in tools
-    assert not [tool for tool in tools if tool.endswith(("computer", "form_input", "file_upload"))]
+    assert {"mcp__claude-in-chrome__read_page", "mcp__claude-in-chrome__find", "mcp__claude-in-chrome__computer"} <= set(tools)
+    assert not [tool for tool in tools if tool.endswith(("form_input", "file_upload", "javascript_tool", "browser_batch"))]
+    hooks = json.loads(command[command.index("--settings") + 1])["hooks"]["PreToolUse"]
+    assert [hook["matcher"] for hook in hooks] == ["mcp__claude-in-chrome__computer"]
+    assert hooks[0]["hooks"][0]["command"].endswith(" -I -m job_hunt.click_guard")
 
 
 def test_linkedin_is_read_in_the_browser_the_settings_name(
@@ -747,7 +766,7 @@ class FakeClaude:
         self.skills.append(skill)
         arguments = _prompt(command, skill)
         if skill == ALERTS_SKILL:
-            Path(arguments["out"]).write_text(json.dumps(self.found))
+            AlertSkill(self.found)(command)
         elif skill == DRAFT_SKILL:
             Path(arguments["out"]).write_text(json.dumps({"reply": "Thanks, Jane. Ada", "draft_id": "d1"}))
         elif skill == SEND_SKILL and self.sent is not None:
@@ -918,8 +937,7 @@ def test_a_linkedin_notification_the_finder_read_is_owed_to_the_next_watch(
 ) -> None:
     out = project / "data" / "found-jobs.json"
 
-    def run(command: list[str]) -> None:
-        out.write_text(json.dumps({"emails": 0, "jobs": [], "recruiter_emails": [], "linkedin_notifications": 1}))
+    run = AlertSkill({"emails": 0, "jobs": [], "recruiter_emails": [], "linkedin_notifications": 1})
 
     find(SETTINGS, jobs, project / "jobs", out, run=run, fetch=no_fetch, clock=clock,
          messages=EmailMessages(threads, jobs))
@@ -940,9 +958,7 @@ def test_a_message_about_a_job_found_in_the_same_run_is_linked_to_it(
            "remote": "remote", "board": "indeed", "email_id": "a1", "email_date": "2026-11-18T06:00:00+00:00",
            "area": None}
 
-    def run(command: list[str]) -> None:
-        out.write_text(json.dumps({"emails": 1, "jobs": [job], "recruiter_emails": [
-            _email(1, job_link="https://jobs.example.com/9")]}))
+    run = AlertSkill({"emails": 1, "jobs": [job], "recruiter_emails": [_email(1, job_link="https://jobs.example.com/9")]})
 
     page = "<html><body><main><p>Test the things.</p></main></body></html>"
     find(SETTINGS, jobs, project / "jobs", out, run=run, fetch=lambda link: (link, page), clock=clock,
@@ -1088,3 +1104,38 @@ def test_two_runs_saving_at_once_keep_the_newest_message_open(project: Path, job
     assert errors == []
     states = {thread.email_id: thread.state for thread in Threads(path).in_states("new", "replaced")}
     assert states == {"m1": "replaced", "m2": "new"}
+
+
+@pytest.mark.parametrize("step", ["send-reply", "linkedin-messages"])
+def test_the_browser_is_read_once_the_linkedin_lock_is_held(
+    project: Path, threads: Threads, jobs: JobsList, clock: MovableClock, step: str
+) -> None:
+    _, linkedin = _saved(threads, jobs, _email(1), _linkedin(2))
+    draft_replies(threads, project, run=Drafter(), fetch=no_fetch)
+    lock = LinkedInLock(project / "data", pause=lambda: timedelta(0))
+    applying = LinkedInLock(project / "data")
+    assert applying.take(12) is None
+    setting: list[str | None] = ["0b6c9a52-2"]
+    seen: list[object] = []
+
+    def sleep(seconds: float) -> None:
+        # `hunt chrome-browser off` while an application holds the lock.
+        setting[0] = None
+        applying.release()
+        (project / "data" / "linkedin.next").unlink()
+
+    def worker(command: list[str]) -> None:
+        skill = SEND_SKILL if step == "send-reply" else READ_SKILL
+        arguments = _prompt(command, skill)
+        seen.append(arguments.get("browser"))
+        if step == "send-reply":
+            Path(arguments["report"]).write_text(json.dumps({"result": "sent"}))
+        else:
+            Path(arguments["out"]).write_text(json.dumps({"linkedin_messages": []}))
+
+    if step == "send-reply":
+        send_reply(threads, project, linkedin, run=worker, lock=lock, sleep=sleep, browser=lambda: setting[0])
+    else:
+        read_linkedin(threads, jobs, project, run=worker, lock=lock, sleep=sleep, clock=clock,
+                      browser=lambda: setting[0])
+    assert seen == [None]

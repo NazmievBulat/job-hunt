@@ -33,12 +33,15 @@ on another computer your Claude account is connected to. Sign in to LinkedIn and
 in this computer's Chrome." The doctor's Chrome line names the other browsers it saw.
 
 The browser (also `/setup browser`): when the person wants the hunt to use one of the other
-browsers instead, the doctor's Chrome line lists each with its deviceId. Ask which one, by its
+browsers instead, run `uv run hunt chrome-browser --list`, which lists each connected browser
+with its deviceId, also while this computer's Chrome is not connected. Ask which one, by its
 name and system, and never pick one they did not choose: run
 `uv run hunt chrome-browser <its deviceId>`, show the line it prints, then run the doctor
 again. From then on every worker uses only that browser, wherever it runs, and they sign in to
 LinkedIn and the job sites there. `uv run hunt chrome-browser off` goes back to this computer's
-Chrome; `uv run hunt chrome-browser` says which is used now.
+Chrome; `uv run hunt chrome-browser` says which is used now. It saves into the settings, so on a
+first setup, when it says to run /setup to make them, do the search step (3) first and then this,
+and leave the Chrome line for now as the career and the settings are left.
 
 ## 2. The resume
 

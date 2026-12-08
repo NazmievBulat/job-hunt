@@ -118,17 +118,27 @@ Without it the job waits until the user is at the computer, and the other jobs g
    ends when all have ended; a source that fails, waits on its own pauses or is told to stop by
    LinkedIn never holds back another, and is named while the others go on. Each source's line
    says how many jobs it found and how many were new, and one more line how long each took.
-   - **Alerts.** One `claude -p` on Claude Haiku reads the job alert emails through the Gmail
-     connector and writes each job's link, title, company and place, and which of the user's
-     areas each job is in.
+   - **Alerts.** `claude -p` on Claude Haiku reads the job alert emails through the Gmail
+     connector, walked by the script: one run only searches and lists the alert emails since
+     the last run (a thread of one board's daily alerts is listed with `get_thread` by its
+     messages' ids and dates only, for the messages past the 5 a search result shows), then one run for each batch of at most 10 of them, oldest first, opens only
+     the emails it is named, in plain text one at a time (an alert's HTML is larger than a
+     tool's answer may be), and writes each job's link, title, company and place, and which of
+     the user's areas each job is in. A click-tracking link is kept as it is and followed to the
+     job's page as the email gave it. One with a tracking part that may name where it leads (`/redirect?ref=job123`)
+     is known by itself as given, never by its cleaned link, so two jobs of one board stay two;
+     the page it ended at, cleaned, is its second link for the duplicate check. Each batch's jobs are saved as it ends; a batch that
+     fails, or reads fewer emails than it was named, is named and the others still count, and the next run reads from the newest email of the batches that all
+     succeeded in order.
    - **LinkedIn, signed out.** Its public guest search, plain HTTP with no cookies and never the
      user's account: each title in each area, and once per title for remote jobs, over the time
      since its last run; at most 5 pages a search, 2 to 5 seconds between requests, and a 429
-     or 999 ends LinkedIn for that run. The LinkedIn job pages the alerts lead to share that
+     or 999 ends LinkedIn for that run, its line saying how many search pages had answered. The LinkedIn job pages the alerts lead to share that
      pace: one LinkedIn request at a time, whichever source makes it, with the pause between.
    - **Every company's job board.** `data/companies.db` indexes the companies on Greenhouse,
      Lever, Ashby, Workday, SmartRecruiters and Workable: filled once a week from Common Crawl's
-     public URL index (`hunt companies`), from every link a job leads to a board by, and from
+     public URL index (`hunt companies`; a query that does not answer is tried again 3 times,
+     30 seconds apart), from every link a job leads to a board by, and from
      the settings' `companies`. The first run of a day reads every board's public JSON, the
      later runs only the boards that posted in the last week; at most 4 requests at a time to
      one host. A board that answers 404 twice is dropped. The boards the alerts' and LinkedIn's
@@ -240,7 +250,7 @@ Each piece has one job and talks to the others only through the jobs list and fi
 | Scheduler | `claude -p` with the `offer-times` skill | Reads free times from Google Calendar, drafts the reply offering them, adds the held event on yes and moves it to the time the recruiter picks. |
 | Note drafter | `claude -p` with the `draft-note` skill | Drafts a note of at most 300 characters to the poster of a job applied to on LinkedIn. |
 | Note sender | `claude -p --chrome` with the `send-note` skill | Sends one approved note by the poster's free `Message` button, under the LinkedIn lock; never InMail, never Connect. |
-| LinkedIn inbox | `claude -p --chrome` with the `read-linkedin-messages` skill | Reads new recruiter messages on LinkedIn, one worker at a time under the LinkedIn lock. |
+| LinkedIn inbox | `claude -p --chrome` with the `read-linkedin-messages` skill | Reads new recruiter messages on LinkedIn, one worker at a time under the LinkedIn lock. The list of conversations has no links, so it opens each by a click; the run's hook (`job_hunt.click_guard`) lets its computer tool only scroll, look and click by ref an element that a read_page or find of the same tab, since its last navigate or click, gave the role `listitem` (read from the run's transcript), never type, press a key or click a button, a link or a menu. It reads each conversation down to its last message. |
 
 The coordinator is a script, not a Claude session. It reads the list, starts the workers,
 collects their reports and writes states. Claude is used only for judgment: reading emails,
@@ -286,7 +296,8 @@ PDF and the worker's report. A worker sees only its own folder and the career.
 - One other browser may be named instead, by its `deviceId`: `chrome_browser` in
   `data/settings.json`, set with `hunt chrome-browser <deviceId>` and cleared with
   `hunt chrome-browser off` (the owner, 2026-11-19: "For now work on mac", while the PC's own
-  Chrome is not signed in). Every browser worker is then given that deviceId as `browser` and
+  Chrome is not signed in); `hunt chrome-browser --list` gives each connected browser's deviceId,
+  also while this computer's Chrome is not connected. Every browser worker is then given that deviceId as `browser` and
   selects exactly that browser with `select_browser`, on whatever computer it runs, never
   another one and never this computer's; with it not connected it does nothing in any browser
   and pauses (an application at no cost of a try) or fails (a note, a reply, the LinkedIn

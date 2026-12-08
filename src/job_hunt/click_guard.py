@@ -1,16 +1,27 @@
 """The guard on the LinkedIn reader's computer tool: a PreToolUse hook that lets through only the
 actions that open and read a conversation, never one that types, presses a key or drags, and a
-click only on an item of a list.
+click only on an item of the list of conversations.
 
 LinkedIn's conversation list has no links, so the reader opens a conversation by clicking it, and
 the computer tool that clicks also types. The reader reads strangers' messages with nobody
 watching; this hook, not only the skill's words, keeps a message from making it type, or click
 Send, Archive, Delete or a menu: a click must name an element by its ref, and the latest page
 read (read_page or find) of the same tab that showed that ref, since the tab's last navigate or
-click, must have given it the role `listitem`. A button, a link, a message box or a menu item is
-never one. The hook reads the run's transcript for that, a file Claude Code writes before it
-calls the hook (`transcript_path`), and only the results of those two tools in it: not the
-model's own words.
+click, must be a read_page that shows it as an item of the list of conversations. A button, a
+link, a message box or a menu item is never one, and neither is an item of another list: the
+extension gives every `<li>` the role `listitem`, and a click by ref lands on the middle of the
+item, on whatever is drawn there. The hook reads the run's transcript for that, a file Claude
+Code writes before it calls the hook (`transcript_path`), and only the results of those two
+tools in it: not the model's own words.
+
+Which list an item is in comes from the indentation of read_page's lines, one space a level: a
+find result shows no structure, so it never lets a click through. The list of conversations
+has no links, and a conversation's item holds its name, its time and a preview beside its menu
+button. So an item is refused when anything above it is navigation, a banner, a menu, a
+toolbar, a dialog, a form or another list item; when it is in no list the read shows; when it
+or any item of its list holds a link (the site's navigation, and the messages of the open
+conversation, each group of which names its sender by a link to their profile); when it holds a
+box to write in; and when it is a button and nothing else (a suggested reply, "Interested").
 
 Claude Code runs it before each call of the tool, with the call as JSON on stdin; exit code 2
 refuses the call and tells the model why on stderr. Anything it cannot read is refused too.
@@ -35,6 +46,12 @@ NAVIGATE = "mcp__claude-in-chrome__navigate"
 BROWSER_CHOICE = ("mcp__claude-in-chrome__select_browser", "mcp__claude-in-chrome__switch_browser")
 REF = re.compile(r"\bref_\d+\b")
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+# What no item of the list of conversations is inside, and what none of them holds.
+AROUND_NO_CONVERSATION = ("navigation", "banner", "menu", "menubar", "toolbar", "dialog", "alertdialog", "form",
+                          "listitem")
+WRITES = ("textbox", "searchbox", "combobox")
+# The line read_page ends with when it was cut at its length or at its number of elements.
+TRUNCATED = re.compile(r"^\[(?:output )?truncated at ")
 
 
 def _strings(content: Any) -> str:
@@ -46,13 +63,13 @@ def _strings(content: Any) -> str:
     return ""
 
 
-def page_reads(transcript: Path, tab: int, pending: object = None) -> list[str]:
-    """The text of each read_page and find result of `tab` in the transcript, in order, since the
+def page_reads(transcript: Path, tab: int, pending: object = None) -> list[tuple[str, str]]:
+    """The tool and the text of each read_page and find result of `tab` in the transcript, in order, since the
     last navigate or click in that tab and the last choice of a browser: a ref read before any of
     them may name another element now.
     `pending` is the id of the click being judged, should the transcript hold it already."""
     calls: dict[str, tuple[str, Any]] = {}
-    reads: list[str] = []
+    reads: list[tuple[str, str]] = []
     for line in transcript.read_text().splitlines():
         entry = json.loads(line) if line.strip() else {}
         message = entry.get("message") if isinstance(entry, dict) else None
@@ -77,7 +94,7 @@ def page_reads(transcript: Path, tab: int, pending: object = None) -> list[str]:
             elif entry.get("type") == "user" and item.get("type") == "tool_result":
                 name, read_tab = calls.get(str(item.get("tool_use_id")), ("", None))
                 if name in PAGE_READERS and read_tab == tab:
-                    reads.append(_strings(item.get("content")))
+                    reads.append((name, _strings(item.get("content"))))
     return reads
 
 
@@ -88,12 +105,71 @@ def role(line: str) -> str | None:
     return words[0] if words else None
 
 
-def is_list_item(ref: str, reads: list[str]) -> bool:
-    """Whether the latest read that showed `ref` showed it as a list item: each line whose one ref,
-    outside its quoted text, is `ref` gives it the role `listitem`. A ref inside quoted text, or a
-    second ref on a line, is text that names another element, as a message could: it says
-    nothing of what that ref is."""
-    for read in reversed(reads):
+def _lines(structure: str) -> list[tuple[int, str | None, bool, str]]:
+    """Each line of a read once its quoted text is `""`: its indentation, its role, whether it has a
+    name (a quoted text right after the role) and the line."""
+    lines = []
+    for line in structure.splitlines():
+        stripped = line.lstrip(" ")
+        named = re.match(r'[A-Za-z-]+ ""', stripped) is not None
+        lines.append((len(line) - len(stripped), role(line), named, line))
+    return lines
+
+
+def _subtree(lines: list[tuple[int, str | None, bool, str]], at: int) -> list[int]:
+    """The lines inside the line `at`: those after it indented further, up to the first that is not."""
+    inside = []
+    for number in range(at + 1, len(lines)):
+        if lines[number][0] <= lines[at][0]:
+            break
+        inside.append(number)
+    return inside
+
+
+def _list_of(lines: list[tuple[int, str | None, bool, str]], at: int) -> int | None:
+    """The line of the list that the item on line `at` is in, or None when anything above it is one
+    no conversation is inside, or the read shows no list above it."""
+    found, indent = None, lines[at][0]
+    for number in range(at - 1, -1, -1):
+        if lines[number][0] < indent:
+            indent = lines[number][0]
+            if lines[number][1] in AROUND_NO_CONVERSATION:
+                return None
+            if lines[number][1] == "list" and found is None:
+                found = number
+    return found
+
+
+def _is_a_button(lines: list[tuple[int, str | None, bool, str]], at: int, names: list[str | None]) -> bool:
+    """Whether the item on line `at` is a button and nothing else: a button in it has the item's own
+    name, or the item has none and everything named in it is inside a button."""
+    inside = _subtree(lines, at)
+    buttons = [number for number in inside if lines[number][1] == "button"]
+    if not buttons:
+        return False
+    if names[at] is not None:
+        return any(names[number] == names[at] for number in buttons)
+    in_buttons = {number for button in buttons for number in [button, *_subtree(lines, button)]}
+    return all(number in in_buttons for number in inside if lines[number][2])
+
+
+def _names(read: str, structure: str) -> list[str | None]:
+    """The quoted name of each line of `structure`, from the `read` it was made of."""
+    texts = iter(QUOTED.findall(read))
+    names: list[str | None] = []
+    for line in structure.splitlines():
+        quoted = [next(texts) for _ in range(line.count('""'))]
+        names.append(quoted[0] if quoted and re.match(r'[A-Za-z-]+ ""', line.lstrip(" ")) else None)
+    return names
+
+
+def is_conversation(ref: str, reads: list[tuple[str, str]]) -> bool:
+    """Whether the latest read that showed `ref` was a read_page that showed it as an item of the
+    list of conversations (see the module's words for how that is told). Each line whose one ref,
+    outside its quoted text, is `ref` must be such an item. A ref inside quoted text, or a second
+    ref on a line, is text that names another element, as a message could: it says nothing of what
+    that ref is."""
+    for tool, read in reversed(reads):
         # Quoted text is taken out of the whole read first: a message of several lines is one
         # quoted string, and a line inside it is not a line of the page.
         structure = QUOTED.sub('""', read)
@@ -103,10 +179,31 @@ def is_list_item(ref: str, reads: list[str]) -> bool:
             if ref in REF.findall(read):
                 return False
             continue
-        lines = [line for line in structure.splitlines() if REF.findall(line) == [ref]]
-        if lines:
-            return all(role(line) == "listitem" for line in lines)
+        lines = _lines(structure)
+        at = [number for number, line in enumerate(lines) if REF.findall(line[3]) == [ref]]
+        if not at:
+            continue
+        if tool != PAGE_READERS[0]:
+            return False
+        names = _names(read, structure)
+        return all(_is_conversation(lines, number, names) for number in at)
     return False
+
+
+def _is_conversation(lines: list[tuple[int, str | None, bool, str]], at: int, names: list[str | None]) -> bool:
+    if lines[at][1] != "listitem":
+        return False
+    inside = _subtree(lines, at)
+    after = (inside[-1] if inside else at) + 1
+    # An item that runs to where the read was cut may hold more than it shows.
+    if after < len(lines) and TRUNCATED.match(lines[after][3]):
+        return False
+    the_list = _list_of(lines, at)
+    if the_list is None or any(lines[number][1] in WRITES for number in inside) or _is_a_button(lines, at, names):
+        return False
+    items = [number for number in _subtree(lines, the_list)
+             if lines[number][1] == "listitem" and _list_of(lines, number) == the_list]
+    return not any(lines[number][1] == "link" for item in items for number in [item, *_subtree(lines, item)])
 
 
 def refusal(event: Any) -> str | None:
@@ -129,10 +226,11 @@ def refusal(event: Any) -> str | None:
         return "the LinkedIn reader clicks only by ref, never at a place on the screen"
     transcript, tab = event.get("transcript_path"), call.get("tabId")
     if not isinstance(transcript, str) or not isinstance(tab, int) or \
-            not is_list_item(ref, page_reads(Path(transcript), tab, event.get("tool_use_id"))):
-        return (f"the LinkedIn reader clicks only a conversation's list item: no read_page or find of tab {tab} "
-                f"since its last navigate or click showed {ref} as a listitem. Read the list of conversations "
-                f"with read_page again and click the ref of the line that says listitem.")
+            not is_conversation(ref, page_reads(Path(transcript), tab, event.get("tool_use_id"))):
+        return (f"the LinkedIn reader clicks only a conversation's list item: no read_page of tab {tab} since its "
+                f"last navigate or click showed {ref} as an item of the list of conversations (a find shows no "
+                f"list, and an item of a list with links, a button or a box is not a conversation). Read the "
+                f"list of conversations with read_page again and click the ref of the line that says listitem.")
     return None
 
 

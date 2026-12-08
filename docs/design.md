@@ -313,7 +313,9 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   Desktop to this computer or says to wait for it. A job that paused in another browser, before
   the setting named this one, has no tab there: the questions say "Job 12 paused in another
   browser, before data/settings.json named this one: done starts it again in a new tab of
-  Chrome on Browser 2 (macOS)." A paused job goes on in its tab only
+  Chrome on Browser 2 (macOS)." One that may have been sent already is sent to look there, in
+  the browser it paused in, and never offered a new tab, which could apply twice. A pause for
+  the named browser itself (not connected) has no tab anywhere and is not one of these. A paused job goes on in its tab only
   in the browser it paused in: after the setting changed, it starts again in a new tab of the
   browser used now, as a new application under the day's limits.
 - Several `claude -p --chrome` workers can each drive a tab of their own in one Chrome at the

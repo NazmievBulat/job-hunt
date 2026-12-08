@@ -344,6 +344,53 @@ def test_a_job_paused_in_another_browser_before_the_setting_starts_again_in_the_
                          "it again in a new tab of Chrome on Browser 2 (macOS).\n")
 
 
+def _raw(root: Path, job: int, report: dict) -> None:
+    path = root / "jobs" / str(job) / "report.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report))
+
+
+def test_jobs_paused_before_reports_named_a_browser_start_again_each_in_the_one_named(
+        jobs: JobsList, tmp_path: Path) -> None:
+    first, second = _paused(jobs, 1, "SDET"), _paused(jobs, 2, "QA Lead")
+    for job in (first, second):
+        _raw(tmp_path, job, {"result": "paused", "needs": "sign_in", "tab": "Apply"})
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "They are in" not in text
+    assert text.endswith(f"\n  Jobs {first}, {second} paused in another browser, before data/settings.json named this "
+                         f"one: done starts each again in a new tab of the browser data/settings.json names "
+                         f"(chrome_browser {DEVICE}).\n")
+
+
+def test_a_pause_for_the_browser_named_itself_has_no_tab_in_another_browser(jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET", f"Chrome open, with the Claude extension connected, in the browser "
+                                    f"data/settings.json names (chrome_browser {DEVICE})")
+    _raw(tmp_path, job, {"result": "paused", "needs": "chrome", "connected": "none"})
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "another browser" not in text
+    assert text.endswith("; the other jobs go on.\n")
+
+
+def test_an_application_maybe_sent_in_another_browser_is_looked_at_there_and_never_started_again(
+        jobs: JobsList, tmp_path: Path) -> None:
+    unsure = 'a look in Chrome whether it was sent, in the Chrome tab "Apply"'
+    mac, here = _paused(jobs, 1, "SDET", unsure), _paused(jobs, 2, "QA Lead", unsure)
+    _raw(tmp_path, mac, {"result": "paused", "needs": "check_sent", "tab": "Apply", "browser": {
+        "device_id": OTHER, "name": "Browser 1", "system": "macOS", "on_this_computer": False}})
+    _raw(tmp_path, here, {"result": "paused", "needs": "check_sent", "tab": "Apply", "browser": {
+        "device_id": "0b6c9a52-1111-4a2b-9c3d-000000000003", "name": "", "on_this_computer": True}})
+    _report(tmp_path, "9/note-sent.json", DEVICE, "Browser 2")
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "done starts" not in text and "They are in" not in text
+    assert f"(then: hunt applied {mac} if it was sent, hunt resume-job {mac} if not)" in text
+    assert text.endswith(f"\n  Job {mac} paused in Chrome on Browser 1 (macOS), before data/settings.json named this "
+                         f"one: look there whether it was sent.\n  Job {here} paused in this computer's Chrome, before "
+                         "data/settings.json named this one: look there whether it was sent.\n")
+
+
 def test_with_a_browser_named_a_pause_for_an_answer_alone_names_no_browser(jobs: JobsList, tmp_path: Path) -> None:
     job = _paused(jobs, 1, "SDET")
     jobs.move(job, "applying")

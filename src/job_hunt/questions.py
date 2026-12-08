@@ -234,26 +234,45 @@ def browser_named(root: Path, device: str) -> str:
     return latest[1] if latest else f"the browser data/settings.json names (chrome_browser {device})"
 
 
-def _elsewhere(root: Path, job: Job, device: str) -> bool:
-    """Whether the job paused in another browser than `device`: its tab is not there, and
-    `hunt apply` starts it again in a new tab of `device` (`Report.from_browser`)."""
+def _elsewhere(root: Path, job: Job, device: str) -> tuple[bool, str] | None:
+    """When the job's tab is in another browser than `device` (it paused before the setting named
+    `device`): whether it waits for a look whether it was sent, and the browser it is in. `hunt
+    apply` starts any other such job again in a new tab of `device` (`Report.from_browser`). A
+    pause for Chrome itself has no tab anywhere."""
+    path = root / "jobs" / str(job.id) / "report.json"
     try:
         # The LinkedIn worker's results include the company-site worker's.
-        report = read_report(root / "jobs" / str(job.id) / "report.json", LINKEDIN_SKILL)
-    except ApplyError:
-        return False
-    return report.result == "paused" and not report.from_browser(device)
+        report = read_report(path, LINKEDIN_SKILL)
+        used = json.loads(path.read_text()).get("browser")
+    except (ApplyError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if report.result != "paused" or report.tab is None or report.from_browser(device):
+        return None
+    used = used if isinstance(used, dict) else {}
+    name, system = used.get("name"), used.get("system")
+    if isinstance(name, str) and name.strip() and isinstance(system, str) and system.strip():
+        where = f"Chrome on {name.strip()} ({system.strip()})"
+    # A report from before reports named the browser was this computer's, the only one used then.
+    elif report.on_this_computer or report.device_id is None:
+        where = "this computer's Chrome"
+    else:
+        where = "another browser"
+    return report.needs == "check_sent", where
 
 
 def _in_browser(root: Path, waiting: list[Job], device: str, end: str = "") -> str:
     """Where the tabs are, in the browser the settings name; `end` closes its line."""
     named = browser_named(root, device)
-    away = [job for job in waiting if _elsewhere(root, job, device)]
+    away = {job.id: found for job in waiting if (found := _elsewhere(root, job, device)) is not None}
     lines = [f"  They are in {named}{end}."] if len(away) < len(waiting) else []
-    if away:
-        which = ("Jobs " if len(away) > 1 else "Job ") + ", ".join(str(job.id) for job in away)
+    again = [job for job, (look, _) in away.items() if not look]
+    if again:
+        which = ("Jobs " if len(again) > 1 else "Job ") + ", ".join(map(str, again))
         lines.append(f"  {which} paused in another browser, before data/settings.json named this one: done starts "
-                     f"{'each' if len(away) > 1 else 'it'} again in a new tab of {named}.")
+                     f"{'each' if len(again) > 1 else 'it'} again in a new tab of {named}.")
+    # Maybe sent already: starting it again could apply twice, so the look comes first.
+    lines += [f"  Job {job} paused in {where}, before data/settings.json named this one: look there whether it "
+              "was sent." for job, (look, where) in away.items() if look]
     return "\n".join(lines)
 
 

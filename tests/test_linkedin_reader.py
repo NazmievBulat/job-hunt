@@ -203,7 +203,8 @@ def test_an_item_of_another_list_is_refused_however_the_list_is_read(tmp_path: P
     'list [ref_3]\n listitem [ref_10]\n[truncated at 10000 elements — page is very large; use a refId]',
     'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n listitem [ref_12]\n[output truncated at 9]',
     'list [ref_3]\n listitem [ref_10]\n  generic "Ada Example" [ref_22]\n  [output truncated at 9]',
-    # A blank line inside the item does not end it.
+    # A blank line does not end an item, nor put a name on another line's element.
+    'list [ref_3]\n\n listitem "Interested" [ref_10]\n  generic "x" [ref_22]\n  button "Interested" [ref_11]',
     'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n\n  link "x" [ref_23]',
     'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]\n\n  textbox "Reply" [ref_23]',
     # Indented by anything but spaces, as read_page never indents: its levels cannot be told.
@@ -215,6 +216,16 @@ def test_an_item_of_another_list_is_refused_however_the_list_is_read(tmp_path: P
 ])
 def test_an_item_is_refused_when_its_read_shows_it_is_no_conversation(tmp_path: Path, read: str) -> None:
     assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", read))))
+
+
+def test_a_later_read_laid_out_as_read_page_never_lays_it_out_takes_the_older_ones_place(tmp_path: Path) -> None:
+    older = ("read_page", 'list [ref_3]\n listitem [ref_10]\n  generic "Ada" [ref_22]')
+    assert refusal(_click("ref_10", _transcript(tmp_path, older))) is None
+    tabbed = ("read_page", 'list [ref_3]\n listitem [ref_10]\n\tlink "x" [ref_23]')
+    assert refusal(_click("ref_10", _transcript(tmp_path, older, tabbed)))
+    # One that does not name the ref leaves the older read as it was.
+    other = ("read_page", 'list [ref_40]\n\tlistitem [ref_44]')
+    assert refusal(_click("ref_10", _transcript(tmp_path, older, other))) is None
 
 
 def test_an_item_that_shows_more_than_its_one_button_is_a_conversation(tmp_path: Path) -> None:

@@ -310,7 +310,10 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   sign-in is then solved in that browser, on its computer: `hunt questions` says so, "They are
   in Chrome on Browser 2 (macOS).", with the name and system from the latest worker report that
   named that deviceId, or the deviceId itself before any did, and never offers Chrome Remote
-  Desktop to this computer or says to wait for it. A paused job goes on in its tab only
+  Desktop to this computer or says to wait for it. A job that paused in another browser, before
+  the setting named this one, has no tab there: the questions say "Job 12 paused in another
+  browser, before data/settings.json named this one: done starts it again in a new tab of
+  Chrome on Browser 2 (macOS)." A paused job goes on in its tab only
   in the browser it paused in: after the setting changed, it starts again in a new tab of the
   browser used now, as a new application under the day's limits.
 - Several `claude -p --chrome` workers can each drive a tab of their own in one Chrome at the

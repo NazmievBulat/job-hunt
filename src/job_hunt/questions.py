@@ -16,7 +16,8 @@ The state is all in `data/`, so a fresh session knows everything by running it:
    hands in Chrome (a sign-in) carries the Chrome Remote Desktop link when that is set up, so
    it is done from the phone; without it, it waits until the person is at the computer. With
    the settings' `chrome_browser`, CAPTCHAs and pauses alike name that browser instead
-   (`browser_named`), and this computer's Chrome is never offered;
+   (`browser_named`), and this computer's Chrome is never offered; a job that paused in another
+   browser, before the setting named this one, is said to start again in a new tab of it;
 5. recruiter messages, each with its drafted reply (`replies`), for `hunt send-reply`,
    `hunt edit-reply` and `hunt skip-reply`; one that asks to talk shows the times its reply
    offers, the resume it goes out with on LinkedIn, and the time held in the calendar on yes;
@@ -36,7 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from job_hunt.apply import NEEDS, UNSURE, apply_running
+from job_hunt.apply import LINKEDIN_SKILL, NEEDS, UNSURE, ApplyError, apply_running, read_report
 from job_hunt.jobs import Job, JobsList
 
 if TYPE_CHECKING:
@@ -233,14 +234,38 @@ def browser_named(root: Path, device: str) -> str:
     return latest[1] if latest else f"the browser data/settings.json names (chrome_browser {device})"
 
 
-def _captchas(jobs: JobsList, waiting: list[Job], verdict: Verdict, remote_desktop: bool, browser: str | None) -> str:
+def _elsewhere(root: Path, job: Job, device: str) -> bool:
+    """Whether the job paused in another browser than `device`: its tab is not there, and
+    `hunt apply` starts it again in a new tab of `device` (`Report.from_browser`)."""
+    try:
+        # The LinkedIn worker's results include the company-site worker's.
+        report = read_report(root / "jobs" / str(job.id) / "report.json", LINKEDIN_SKILL)
+    except ApplyError:
+        return False
+    return report.result == "paused" and not report.from_browser(device)
+
+
+def _in_browser(root: Path, waiting: list[Job], device: str, end: str = "") -> str:
+    """Where the tabs are, in the browser the settings name; `end` closes its line."""
+    named = browser_named(root, device)
+    away = [job for job in waiting if _elsewhere(root, job, device)]
+    lines = [f"  They are in {named}{end}."] if len(away) < len(waiting) else []
+    if away:
+        which = ("Jobs " if len(away) > 1 else "Job ") + ", ".join(str(job.id) for job in away)
+        lines.append(f"  {which} paused in another browser, before data/settings.json named this one: done starts "
+                     f"{'each' if len(away) > 1 else 'it'} again in a new tab of {named}.")
+    return "\n".join(lines)
+
+
+def _captchas(jobs: JobsList, waiting: list[Job], verdict: Verdict, remote_desktop: bool, browser: str | None,
+              root: Path) -> str:
     count = f"{len(waiting)} applications wait" if len(waiting) > 1 else "1 application waits"
     lines = [f"CAPTCHAs ({len(waiting)}): {count} for a CAPTCHA in Chrome: "
              + ", ".join(f"{job.company}{_tab(job)}" for job in waiting) + ". Reply done when solved.",
              f"  (then: hunt resume-job {' '.join(str(job.id) for job in waiting)})"]
     if browser:
         # Asked only from the chat (`available`): the tabs are wherever that browser is.
-        lines.append(f"  They are in {browser}.")
+        lines.append(_in_browser(root, waiting, browser))
     elif verdict.from_afar:
         lines.append("  From your phone: open " + REMOTE_DESKTOP + " and do it in this computer's Chrome."
                      if remote_desktop else "  They are in this computer's Chrome.")
@@ -285,8 +310,8 @@ def questions(jobs: JobsList, data: Path, threads: Threads | None = None, notes:
               browser: str | None = None) -> str:
     """The questions as text. Showing them numbers the new jobs and marks the failures told.
     `available` says whether the person is free for a CAPTCHA now; without it they are not known
-    to be, and the CAPTCHAs are held. `browser` is the settings' chrome_browser as
-    `browser_named` names it; without it the tabs are in this computer's Chrome."""
+    to be, and the CAPTCHAs are held. `browser` is the settings' chrome_browser, a deviceId;
+    without it the tabs are in this computer's Chrome."""
     parts: list[str] = []
     log, told = _told(data)
     failures = _lines(log[told:])
@@ -312,16 +337,17 @@ def questions(jobs: JobsList, data: Path, threads: Threads | None = None, notes:
         parts.append("\n".join([heading, *(job_line(number, job) for number, job in enumerate(new, start=1))]))
     captchas = on_captcha(jobs)
     if captchas and available is not None and (verdict := available()).ask:
-        parts.append(_captchas(jobs, captchas, verdict, remote_desktop, browser))
+        parts.append(_captchas(jobs, captchas, verdict, remote_desktop, browser, data.parent))
     paused = [job for job in jobs.in_states("paused") if job.id not in {each.id for each in captchas}]
     if paused:
         parts.append("\n".join([f"Paused applications ({len(paused)}):", *(
             f"  {job.id}. {job.title} at {job.company}: needs {job.state_reason} (then: {then(job)})"
             for job in paused)]))
         # An answer is typed from anywhere; the rest is done in the browser the tabs are in.
-        if any(not (job.state_reason or "").startswith("an answer to ") for job in paused):
+        hands = [job for job in paused if not (job.state_reason or "").startswith("an answer to ")]
+        if hands:
             if browser:
-                parts[-1] += f"\n  They are in {browser}; the other jobs go on."
+                parts[-1] += "\n" + _in_browser(data.parent, hands, browser, "; the other jobs go on")
             else:
                 parts[-1] += ("\n  From your phone: open " + REMOTE_DESKTOP + " and do it in this computer's Chrome."
                               if remote_desktop else "\n  This waits until you are at the computer; the other jobs go on.")

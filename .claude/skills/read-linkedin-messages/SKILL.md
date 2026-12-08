@@ -57,7 +57,8 @@ the list. You click with the computer tool, and this run lets that tool do only 
 Any other action, `type` and `key` among them, is refused, and you need none. A `left_click`
 goes through only with a `ref`, never a coordinate, and only when a read_page of your tab since
 its last navigate or click showed that ref as a `listitem` of the list of conversations: a find
-shows no list and never lets a click through, and an item of another list (the site's
+shows no list and never lets a click through, nor does a read_page given a `depth` or a
+`filter` that leaves out what is inside the list, and an item of another list (the site's
 navigation, the messages, the suggested replies) is refused.
 
 1. Open a new tab of your own (tabs_create_mcp) and go to `https://www.linkedin.com/messaging/`

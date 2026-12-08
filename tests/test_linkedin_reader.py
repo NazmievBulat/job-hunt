@@ -236,6 +236,27 @@ def test_an_item_that_shows_more_than_its_one_button_is_a_conversation(tmp_path:
         assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", read)))) is None, read
 
 
+def test_a_read_that_leaves_out_what_is_inside_an_item_never_lets_a_click_through(tmp_path: Path) -> None:
+    # read_page prints nothing of an element deeper than its depth (15 when not given), and no line
+    # says it left them out: read at depth 1, a suggested reply's list shows no button.
+    replies = "list [ref_51]\n listitem [ref_52]\n listitem [ref_54]"
+    assert refusal(_click("ref_52", _transcript(tmp_path, ("read_page", replies, {"tabId": 7, "depth": 1}))))
+    for depth in (3, 0, -1, "1", None, True):
+        read = ("read_page", LIST, {"tabId": 7, "depth": depth})
+        assert refusal(_click("ref_10", _transcript(tmp_path, read))), depth
+    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", LIST, {"tabId": 7, "depth": 4})))) is None
+    # A list whose lines reach the depth may hold more than the read shows.
+    deep = "\n".join(" " * level + "generic [ref_7%d]" % level for level in range(13)) + "\n" + \
+        "\n".join(" " * 13 + line for line in LIST.splitlines())
+    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", deep))))
+    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", deep, {"tabId": 7, "depth": 17})))) is None
+    # Any filter but all leaves out elements: hidden ones, those off the screen, all but controls.
+    for kind in ("interactive", "visible", None):
+        read = ("read_page", LIST, {"tabId": 7, "filter": kind})
+        assert refusal(_click("ref_10", _transcript(tmp_path, read))), kind
+    assert refusal(_click("ref_10", _transcript(tmp_path, ("read_page", LIST, {"tabId": 7, "filter": "all"})))) is None
+
+
 def test_a_click_by_place_on_the_screen_is_refused(tmp_path: Path) -> None:
     transcript = _transcript(tmp_path, ("read_page", LIST))
     for click in (_call("left_click", coordinate=[120, 340]), _click("ref_10", transcript, coordinate=[120, 340]),
@@ -395,8 +416,14 @@ def test_the_hook_the_reader_is_given_runs_and_refuses_typing_and_sending(tmp_pa
     transcript = _transcript(tmp_path, ("read_page", LIST), ("read_page", CONVERSATION))
     allowed = _hook(_click("ref_10", transcript), tmp_path)
     assert (allowed.returncode, allowed.stderr) == (0, "")
+    (tmp_path / "page").mkdir()
+    (tmp_path / "shallow").mkdir()
+    page = _transcript(tmp_path / "page", ("read_page", PAGE))
+    shallow = _transcript(tmp_path / "shallow", ("read_page", PAGE, {"tabId": 7, "depth": 2}))
     for event in (_call("type"), _call("key"), _call("type", text="Sure, call me"), _call("key", text="Enter"), "{",
-                  _click("ref_41", transcript), _call("left_click", coordinate=[900, 700])):
+                  _click("ref_41", transcript), _call("left_click", coordinate=[900, 700]),
+                  # A message, a suggested reply and the site's navigation, and a read that leaves out their insides.
+                  _click("ref_44", page), _click("ref_52", page), _click("ref_4", page), _click("ref_52", shallow)):
         refused = _hook(event, tmp_path)
         assert refused.returncode == 2 and refused.stderr
 

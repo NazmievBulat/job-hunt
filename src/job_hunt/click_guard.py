@@ -23,7 +23,8 @@ or any item of its list holds a link (the site's navigation, and the messages of
 conversation, each group of which names its sender by a link to their profile); when it holds a
 box to write in; when it is buttons and nothing else, or holds more than one (a suggested reply,
 the "Interested" and "Not interested" under a recruiter's message); and when the read was cut
-short, which may have left out the link that tells a list apart.
+short, or read with a depth or a filter that leaves out what is inside the list, which may have
+left out the link that tells a list apart.
 
 Claude Code runs it before each call of the tool, with the call as JSON on stdin; exit code 2
 refuses the call and tells the model why on stderr. Anything it cannot read is refused too.
@@ -54,6 +55,9 @@ AROUND_NO_CONVERSATION = ("navigation", "banner", "menu", "menubar", "toolbar", 
 WRITES = ("textbox", "searchbox", "combobox")
 # The line read_page ends with when it was cut at its length or at its number of elements.
 TRUNCATED = re.compile(r"^\[(?:output )?truncated at ")
+# How deep read_page reads when not told: a line at that level may hold elements it left out,
+# and no line says so.
+DEPTH = 15
 
 
 def _strings(content: Any) -> str:
@@ -65,13 +69,23 @@ def _strings(content: Any) -> str:
     return ""
 
 
-def page_reads(transcript: Path, tab: int, pending: object = None) -> list[tuple[str, str]]:
-    """The tool and the text of each read_page and find result of `tab` in the transcript, in order, since the
-    last navigate or click in that tab and the last choice of a browser: a ref read before any of
-    them may name another element now.
+def _depth(given: dict) -> int:
+    """How deep a read_page call read: from the level its lines show, the elements inside them may
+    be left out. 0 when it was asked for any filter but all (which leaves out hidden elements,
+    those off the screen, or all but controls) or a depth that is not a number."""
+    depth = given.get("depth", DEPTH)
+    if given.get("filter", "all") != "all" or isinstance(depth, bool) or not isinstance(depth, (int, float)):
+        return 0
+    return int(depth)
+
+
+def page_reads(transcript: Path, tab: int, pending: object = None) -> list[tuple[str, str, int]]:
+    """The tool, the text and the depth (see `_depth`) of each read_page and find result of `tab`
+    in the transcript, in order, since the last navigate or click in that tab and the last choice of
+    a browser: a ref read before any of them may name another element now.
     `pending` is the id of the click being judged, should the transcript hold it already."""
-    calls: dict[str, tuple[str, Any]] = {}
-    reads: list[tuple[str, str]] = []
+    calls: dict[str, tuple[str, Any, int]] = {}
+    reads: list[tuple[str, str, int]] = []
     for line in transcript.read_text().splitlines():
         entry = json.loads(line) if line.strip() else {}
         message = entry.get("message") if isinstance(entry, dict) else None
@@ -84,7 +98,7 @@ def page_reads(transcript: Path, tab: int, pending: object = None) -> list[tuple
             if entry.get("type") == "assistant" and item.get("type") == "tool_use":
                 name, given = str(item.get("name")), item.get("input")
                 given = given if isinstance(given, dict) else {}
-                calls[str(item.get("id"))] = (name, given.get("tabId"))
+                calls[str(item.get("id"))] = (name, given.get("tabId"), _depth(given))
                 changes = name == NAVIGATE or (name == COMPUTER and given.get("action") == "left_click")
                 # A navigate that names no tab goes to one the guard cannot tell: it may be this one.
                 in_tab = given.get("tabId") == tab or not isinstance(given.get("tabId"), int)
@@ -94,9 +108,9 @@ def page_reads(transcript: Path, tab: int, pending: object = None) -> list[tuple
                     # A read asked before it ran before it, though its result may be written after.
                     calls = {key: call for key, call in calls.items() if call[0] not in PAGE_READERS}
             elif entry.get("type") == "user" and item.get("type") == "tool_result":
-                name, read_tab = calls.get(str(item.get("tool_use_id")), ("", None))
+                name, read_tab, depth = calls.get(str(item.get("tool_use_id")), ("", None, 0))
                 if name in PAGE_READERS and read_tab == tab:
-                    reads.append((name, _strings(item.get("content"))))
+                    reads.append((name, _strings(item.get("content")), depth))
     return reads
 
 
@@ -174,13 +188,13 @@ def _names(read: str, structure: str) -> list[str | None]:
     return names
 
 
-def is_conversation(ref: str, reads: list[tuple[str, str]]) -> bool:
+def is_conversation(ref: str, reads: list[tuple[str, str, int]]) -> bool:
     """Whether the latest read that showed `ref` was a read_page that showed it as an item of the
     list of conversations (see the module's words for how that is told). Each line whose one ref,
     outside its quoted text, is `ref` must be such an item. A ref inside quoted text, or a second
     ref on a line, is text that names another element, as a message could: it says nothing of what
     that ref is."""
-    for tool, read in reversed(reads):
+    for tool, read, depth in reversed(reads):
         # Quoted text is taken out of the whole read first: a message of several lines is one
         # quoted string, and a line inside it is not a line of the page.
         structure = QUOTED.sub('""', read)
@@ -204,16 +218,21 @@ def is_conversation(ref: str, reads: list[tuple[str, str]]) -> bool:
         if tool != PAGE_READERS[0] or any(TRUNCATED.match(line[3].lstrip()) for line in lines):
             return False
         names = _names(read, structure)
-        return all(_is_conversation(lines, number, names) for number in at)
+        return all(_is_conversation(lines, number, names, depth) for number in at)
     return False
 
 
-def _is_conversation(lines: list[tuple[int, str | None, bool, str]], at: int, names: list[str | None]) -> bool:
+def _is_conversation(lines: list[tuple[int, str | None, bool, str]], at: int, names: list[str | None],
+                     depth: int) -> bool:
     if lines[at][1] != "listitem":
         return False
     inside = _subtree(lines, at)
     the_list = _list_of(lines, at)
     if the_list is None or any(lines[number][1] in WRITES for number in inside) or _is_a_button(lines, at, names):
+        return False
+    # A line of the list as deep as the read went may hold what tells it apart, left out unsaid:
+    # read at depth 1, a suggested reply's item shows no button.
+    if any(lines[number][0] >= depth for number in [the_list, *_subtree(lines, the_list)]):
         return False
     items = [number for number in _subtree(lines, the_list)
              if lines[number][1] == "listitem" and _list_of(lines, number) == the_list]
@@ -244,7 +263,8 @@ def refusal(event: Any) -> str | None:
         return (f"the LinkedIn reader clicks only a conversation's list item: no read_page of tab {tab} since its "
                 f"last navigate or click showed {ref} as an item of the list of conversations (a find shows no "
                 f"list, and an item of a list with links, a button or a box is not a conversation). Read the "
-                f"list of conversations with read_page again and click the ref of the line that says listitem.")
+                f"list of conversations with read_page again, without depth or filter, and click the ref of the "
+                f"line that says listitem.")
     return None
 
 

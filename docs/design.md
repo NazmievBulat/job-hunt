@@ -118,17 +118,27 @@ Without it the job waits until the user is at the computer, and the other jobs g
    ends when all have ended; a source that fails, waits on its own pauses or is told to stop by
    LinkedIn never holds back another, and is named while the others go on. Each source's line
    says how many jobs it found and how many were new, and one more line how long each took.
-   - **Alerts.** One `claude -p` on Claude Haiku reads the job alert emails through the Gmail
-     connector and writes each job's link, title, company and place, and which of the user's
-     areas each job is in.
+   - **Alerts.** `claude -p` on Claude Haiku reads the job alert emails through the Gmail
+     connector, walked by the script: one run only searches and lists the alert emails since
+     the last run (a thread of one board's daily alerts is listed with `get_thread` by its
+     messages' ids and dates only, for the messages past the 5 a search result shows), then one run for each batch of at most 10 of them, oldest first, opens only
+     the emails it is named, in plain text one at a time (an alert's HTML is larger than a
+     tool's answer may be), and writes each job's link, title, company and place, and which of
+     the user's areas each job is in. A click-tracking link is kept as it is and followed to the
+     job's page as the email gave it. One with a tracking part that may name where it leads (`/redirect?ref=job123`)
+     is known by itself as given, never by its cleaned link, so two jobs of one board stay two;
+     the page it ended at, cleaned, is its second link for the duplicate check. Each batch's jobs are saved as it ends; a batch that
+     fails, or reads fewer emails than it was named, is named and the others still count, and the next run reads from the newest email of the batches that all
+     succeeded in order.
    - **LinkedIn, signed out.** Its public guest search, plain HTTP with no cookies and never the
      user's account: each title in each area, and once per title for remote jobs, over the time
      since its last run; at most 5 pages a search, 2 to 5 seconds between requests, and a 429
-     or 999 ends LinkedIn for that run. The LinkedIn job pages the alerts lead to share that
+     or 999 ends LinkedIn for that run, its line saying how many search pages had answered. The LinkedIn job pages the alerts lead to share that
      pace: one LinkedIn request at a time, whichever source makes it, with the pause between.
    - **Every company's job board.** `data/companies.db` indexes the companies on Greenhouse,
      Lever, Ashby, Workday, SmartRecruiters and Workable: filled once a week from Common Crawl's
-     public URL index (`hunt companies`), from every link a job leads to a board by, and from
+     public URL index (`hunt companies`; a query that does not answer is tried again 3 times,
+     30 seconds apart), from every link a job leads to a board by, and from
      the settings' `companies`. The first run of a day reads every board's public JSON, the
      later runs only the boards that posted in the last week; at most 4 requests at a time to
      one host. A board that answers 404 twice is dropped. The boards the alerts' and LinkedIn's
@@ -297,9 +307,18 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   when that deviceId is among the connected browsers; otherwise it lists them with their
   deviceIds and says what to do. Settings that cannot be read name no browser, so the workers
   fall back to this computer's Chrome, never to another. A paused application's CAPTCHA or
-  sign-in is then solved in that browser, on its computer. A paused job goes on in its tab only
-  in the browser it paused in: after the setting changed, it starts again in a new tab of the
-  browser used now, as a new application under the day's limits.
+  sign-in is then solved in that browser, on its computer: `hunt questions` says so, "They are
+  in Chrome on Browser 2 (macOS).", with the name and system from the latest worker report that
+  named that deviceId, or the deviceId itself before any did, and never offers Chrome Remote
+  Desktop to this computer or says to wait for it. A job that paused in another browser, before
+  the setting named this one, has no tab there: the questions say "Job 12 paused in another
+  browser, before data/settings.json named this one: done starts it again in a new tab of
+  Chrome on Browser 2 (macOS)." One that may have been sent already is sent to look there, in
+  the browser it paused in, and never offered a new tab, which could apply twice. A pause for
+  the named browser itself (not connected) has no tab anywhere and is not one of these. A
+  paused job goes on in its tab only in the browser it paused in: after the setting changed, it
+  starts again in a new tab of the browser used now, as a new application under the day's
+  limits.
 - Several `claude -p --chrome` workers can each drive a tab of their own in one Chrome at the
   same time (checked on 2026-11-18 with three).
 - Only one worker at a time may use LinkedIn: a lock file the LinkedIn worker holds for each
@@ -323,9 +342,11 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   its tab left open, until `hunt available` finds the user free, from signals on their own
   computer in this order: at the computer (a key or the mouse in the last 3 minutes, the screen
   not locked), then a reply in the chat in the last 10 minutes (asked with the Chrome Remote
-  Desktop link when set up), then a call the hunt held in their Google Calendar now, or the
-  night hours from the summary hour to the morning hour, both of which hold, as does anything
-  else. A signal that cannot be read counts as not known, and the next one is read. `hunt
+  Desktop link when set up, or, with a browser named, with that browser's name), then a call
+  the hunt held in their Google Calendar now, or the night hours from the summary hour to the
+  morning hour, both of which hold, as does anything else. A signal that cannot be read counts as not known, and the next one is read. With
+  `chrome_browser` set, the tabs may be on another computer, so this computer's keyboard, mouse
+  and lock are not read: only the chat reply asks, and a call or the night still hold. `hunt
   watch` looks every 20 minutes during the day and has the chat ask once the user is free; the
   check never asks the user anything itself. All waiting CAPTCHAs come in one question. A job
   still on its CAPTCHA after two questions is failed, "the site asks for a CAPTCHA", to apply

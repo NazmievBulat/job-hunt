@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -131,6 +132,24 @@ def test_at_the_computer_comes_first_even_at_night_or_in_a_call(tmp_path: Path) 
     here = Computer(idle_ms=1_000)
     assert _verdict(tmp_path, here, at=NOON.replace(hour=23)).ask
     assert _verdict(tmp_path, here, calls=[NOON]).ask
+
+
+def test_with_a_browser_named_this_computer_is_never_read_and_only_the_chat_reply_asks(tmp_path: Path) -> None:
+    named = replace(SETTINGS, chrome_browser="0b6c9a52-1111-4a2b-9c3d-000000000002")
+    here = Computer(idle_ms=1_000)
+    said = _verdict(tmp_path, here, settings=named)
+    # The person may sit at this computer while the tabs are on the other one.
+    assert said == Verdict(False, "you did not reply in the chat in the last 10 minutes")
+    assert here.ran == []
+    (tmp_path / "chat-reply").write_text((NOON - timedelta(minutes=9)).isoformat())
+    assert _verdict(tmp_path, here, settings=named) == Verdict(True, "you replied in the chat 9 minutes ago",
+                                                                from_afar=True)
+    # A call held now and the night hours still hold, as without a browser named.
+    (tmp_path / "chat-reply").unlink()
+    assert _verdict(tmp_path, here, settings=named, calls=[NOON]) == Verdict(
+        False, "you are in a call held in your Google Calendar")
+    assert _verdict(tmp_path, here, settings=named, at=NOON.replace(hour=23)) == Verdict(
+        False, "it is night, from 18:00 to 07:00")
 
 
 def test_the_hook_keeps_a_reply_but_not_a_message_the_hunt_typed(tmp_path: Path) -> None:

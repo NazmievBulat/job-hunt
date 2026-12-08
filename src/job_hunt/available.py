@@ -15,6 +15,10 @@ person anything:
 Otherwise the person is away: hold. A signal that cannot be read is "not known", and the next
 one is read. Busy, night and away all hold, so no model is started to read the calendar: the
 calls the hunt itself put there are the busy times it knows.
+
+With the settings' `chrome_browser`, the tabs are in that browser, maybe on another computer,
+so this computer's keyboard, mouse and lock say nothing of whether the person can reach them:
+step 1 is left out, and only a reply in the chat (from wherever the person is) asks.
 """
 
 from __future__ import annotations
@@ -144,7 +148,8 @@ def available(
 ) -> Verdict:
     """`clock` is the person's own time: night is read from its hour."""
     now = clock()
-    if at_computer(system, run, uid):
+    named = settings is not None and settings.chrome_browser is not None
+    if not named and at_computer(system, run, uid):
         return Verdict(True, "you are at the computer")
     if (reply := last_reply(data)) is not None and timedelta(0) <= now - reply < REPLY:
         minutes = int((now - reply).total_seconds() // 60)
@@ -159,6 +164,8 @@ def available(
         return Verdict(False, "you are in a call held in your Google Calendar")
     if settings is not None and night(settings, now):
         return Verdict(False, f"it is night, from {settings.summary_hour:02d}:00 to {settings.morning_hour:02d}:00")
+    if named:
+        return Verdict(False, f"you did not reply in the chat in the last {int(REPLY.total_seconds() // 60)} minutes")
     return Verdict(False, "you are away from the computer")
 
 

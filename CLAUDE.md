@@ -31,15 +31,15 @@ each part as a message of its own, one at a time, and wait for the reply before 
    like "skip 3 12" runs `uv run hunt skip 3 12` with the numbers last printed.
 4. **CAPTCHAs.** One message for all of them, the line as printed. "done" runs the command
    after it, `uv run hunt resume-job` with every job of it, then `uv run hunt apply` in the
-   background. When the part ends with a line about Chrome Remote Desktop or this computer's
-   Chrome, say that line too. It is printed only while the person is free; never ask about a
+   background. When the part ends with a line about Chrome Remote Desktop or the Chrome they
+   are in, say that line too. It is printed only while the person is free; never ask about a
    CAPTCHA it did not print.
 5. **Paused applications.** Each line says what the job needs, in which Chrome tab, and the
    command after it. Ask once for all of them, offering each job only the replies its command
    takes: "done 12" for `hunt resume-job 12` (a CAPTCHA, a sign-in, Chrome to open), "12: and
    the answer" for `hunt answer 12`, and "sent 12" or "done 12" for a job whose command is
    `hunt applied 12`. Run the commands `/apply` names. When the part ends with a line about
-   Chrome Remote Desktop or about waiting for the computer, say that line too.
+   Chrome Remote Desktop, the Chrome they are in or waiting for the computer, say that line too.
 6. **Recruiter messages.** One message each: who wrote and about which job, the message, the
    job description when there is one, then the drafted reply exactly as printed, and "Send?".
    "yes" runs `uv run hunt send-reply <n>`; a change runs `uv run hunt edit-reply <n> "<the

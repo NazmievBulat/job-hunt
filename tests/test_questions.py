@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import pytest
 from job_hunt.available import Verdict
 from job_hunt.jobs import FoundJob, JobsList
 from job_hunt.morning import log_failure
-from job_hunt.questions import anything_waiting, questions
+from job_hunt.questions import anything_waiting, browser_named, questions
 from movable_clock import MovableClock
 
 
@@ -278,3 +280,70 @@ def test_a_try_again_not_due_yet_is_no_unfinished_application(
     assert not anything_waiting(jobs, tmp_path / "data")
     clock.advance(hours=3)
     assert "Unfinished applications (1): run hunt apply" in questions(jobs, tmp_path / "data")
+
+
+# The one browser data/settings.json names (`chrome_browser`)
+
+NAMED = "Chrome on Browser 2 (macOS)"
+
+
+def test_with_a_browser_named_a_captcha_is_in_that_browser_and_never_this_computer_s(
+        jobs: JobsList, tmp_path: Path) -> None:
+    _paused(jobs, 1, "SDET", CAPTCHA)
+    chatting = lambda: _free("you replied in the chat just now", from_afar=True)
+
+    for ready in (True, False):
+        text = questions(jobs, tmp_path / "data", available=chatting, remote_desktop=ready, browser=NAMED)
+        assert "  They are in Chrome on Browser 2 (macOS)." in text
+        assert "remotedesktop" not in text and "this computer" not in text
+
+
+def test_with_a_browser_named_a_pause_that_needs_chrome_is_in_that_browser(jobs: JobsList, tmp_path: Path) -> None:
+    _paused(jobs, 1, "SDET")
+
+    for ready in (True, False):
+        text = questions(jobs, tmp_path / "data", remote_desktop=ready, browser=NAMED)
+        assert text.endswith("\n  They are in Chrome on Browser 2 (macOS); the other jobs go on.\n")
+        assert "remotedesktop" not in text and "this computer" not in text and "at the computer" not in text
+
+
+def test_with_a_browser_named_a_pause_for_an_answer_alone_names_no_browser(jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET")
+    jobs.move(job, "applying")
+    jobs.move(job, "paused", 'an answer to "Notice period?", in the Chrome tab "Apply · Example Labs"')
+
+    assert "They are in" not in questions(jobs, tmp_path / "data", browser=NAMED)
+
+
+DEVICE, OTHER = "0b6c9a52-1111-4a2b-9c3d-000000000002", "0b6c9a52-1111-4a2b-9c3d-000000000001"
+
+
+def _report(root: Path, path: str, device: str, name: str, system: str = "macOS", age: int = 0) -> None:
+    report = root / "jobs" / path
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps({"result": "applied", "browser": {
+        "device_id": device, "name": name, "system": system, "on_this_computer": False}}))
+    # Older by `age` minutes.
+    when = datetime(2026, 11, 18, 12, 0, tzinfo=UTC).timestamp() - age * 60
+    os.utime(report, (when, when))
+
+
+def test_the_browser_named_is_called_by_the_latest_report_that_named_it(tmp_path: Path) -> None:
+    _report(tmp_path, "1/report.json", DEVICE, "Browser 1", age=30)
+    _report(tmp_path, "2/note-sent.json", DEVICE, "Browser 2", age=20)
+    _report(tmp_path, "replies/3/sent.json", DEVICE, "Work Chrome", system="Windows", age=10)
+    # A newer report of another browser does not name this one.
+    _report(tmp_path, "4/report.json", OTHER, "Browser 9", age=0)
+
+    assert browser_named(tmp_path, DEVICE) == "Chrome on Work Chrome (Windows)"
+
+
+def test_a_browser_no_report_named_is_called_by_its_device_id(tmp_path: Path) -> None:
+    assert browser_named(tmp_path, DEVICE) == f"the browser data/settings.json names (chrome_browser {DEVICE})"
+    _report(tmp_path, "4/report.json", OTHER, "Browser 9")
+    # A report that is not JSON, or names the browser without a name, is passed over.
+    (tmp_path / "jobs" / "5").mkdir()
+    (tmp_path / "jobs" / "5" / "report.json").write_text("{cut off")
+    (tmp_path / "jobs" / "6").mkdir()
+    (tmp_path / "jobs" / "6" / "report.json").write_text(json.dumps({"browser": {"device_id": DEVICE, "name": ""}}))
+    assert browser_named(tmp_path, DEVICE) == f"the browser data/settings.json names (chrome_browser {DEVICE})"

@@ -307,7 +307,10 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   when that deviceId is among the connected browsers; otherwise it lists them with their
   deviceIds and says what to do. Settings that cannot be read name no browser, so the workers
   fall back to this computer's Chrome, never to another. A paused application's CAPTCHA or
-  sign-in is then solved in that browser, on its computer. A paused job goes on in its tab only
+  sign-in is then solved in that browser, on its computer: `hunt questions` says so, "They are
+  in Chrome on Browser 2 (macOS).", with the name and system from the latest worker report that
+  named that deviceId, or the deviceId itself before any did, and never offers Chrome Remote
+  Desktop to this computer or says to wait for it. A paused job goes on in its tab only
   in the browser it paused in: after the setting changed, it starts again in a new tab of the
   browser used now, as a new application under the day's limits.
 - Several `claude -p --chrome` workers can each drive a tab of their own in one Chrome at the
@@ -333,9 +336,11 @@ PDF and the worker's report. A worker sees only its own folder and the career.
   its tab left open, until `hunt available` finds the user free, from signals on their own
   computer in this order: at the computer (a key or the mouse in the last 3 minutes, the screen
   not locked), then a reply in the chat in the last 10 minutes (asked with the Chrome Remote
-  Desktop link when set up), then a call the hunt held in their Google Calendar now, or the
+  Desktop link when set up, or, with a browser named, with that browser's name), then a call the hunt held in their Google Calendar now, or the
   night hours from the summary hour to the morning hour, both of which hold, as does anything
-  else. A signal that cannot be read counts as not known, and the next one is read. `hunt
+  else. A signal that cannot be read counts as not known, and the next one is read. With
+  `chrome_browser` set, the tabs may be on another computer, so this computer's keyboard, mouse
+  and lock are not read: only the chat reply asks, and a call or the night still hold. `hunt
   watch` looks every 20 minutes during the day and has the chat ask once the user is free; the
   check never asks the user anything itself. All waiting CAPTCHAs come in one question. A job
   still on its CAPTCHA after two questions is failed, "the site asks for a CAPTCHA", to apply

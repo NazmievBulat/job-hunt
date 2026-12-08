@@ -35,7 +35,7 @@ from job_hunt.notes import DRAFT_SKILL as NOTE_DRAFT_SKILL, SEND_SKILL as NOTE_S
 from job_hunt.notes import decide as decide_notes, draft_notes, note_pause, send_notes, stopped_today, went
 from job_hunt.notify import NotifyError, notify, post_pushover
 from job_hunt.plan import Plan, auto_pick, today
-from job_hunt.questions import job_line, log_failure, questions, show_picks, then
+from job_hunt.questions import browser_named, job_line, log_failure, questions, show_picks, then
 from job_hunt.replies import (
     DRAFT_SKILL, READ_SKILL, SEND_SKILL, EmailMessages, ReplyError, Threads, draft_replies, edit_reply, hold_times,
     offer_times, read_linkedin, send_reply, skip_reply,
@@ -598,9 +598,11 @@ def _questions(args: argparse.Namespace) -> int:
     if _captcha_setting() == "skip":
         skip_captchas(JobsList(DATA / "jobs.db"))
     plan = day_plan()
+    named = chrome_browser()
     print(questions(JobsList(DATA / "jobs.db"), DATA, Threads(DATA / "jobs.db"), Notes(DATA / "jobs.db"),
                     notes_daily(), remote_desktop=remote_desktop_ready(this_machine()), available=verdict,
-                    auto_from=plan.auto_from if plan is not None else None), end="")
+                    auto_from=plan.auto_from if plan is not None else None,
+                    browser=browser_named(ROOT, named) if named else None), end="")
     return 0
 
 

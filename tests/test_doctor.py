@@ -470,6 +470,39 @@ def test_hunt_questions_carries_the_link_only_on_a_machine_with_remote_desktop(
 WORK_ID, HOME_ID = "0b6c9a52-1111-4a2b-9c3d-000000000001", "0b6c9a52-1111-4a2b-9c3d-000000000002"
 
 
+def test_hunt_questions_names_the_browser_the_settings_name_and_never_this_computer_s(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from job_hunt import cli
+    from job_hunt.jobs import FoundJob, JobsList
+
+    machine, _ = everything_ready(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", machine.data.parent)
+    monkeypatch.setattr(cli, "DATA", machine.data)
+    monkeypatch.setattr(cli, "this_machine", lambda: machine)
+    (machine.data / "settings.json").write_text(json.dumps({**SETTINGS, "chrome_browser": HOME_ID}))
+    jobs = JobsList(machine.data / "jobs.db")
+    job = jobs.add(FoundJob(link="https://example.com/jobs/1", title="SDET", company="Example Labs",
+                            place="Durham, NC", remote="hybrid", board="linkedin", email_id="1",
+                            email_date="2026-11-17T07:00:00+00:00", area="Raleigh-Durham-Chapel Hill"),
+                   kind="company_site")
+    assert job is not None
+    jobs.score(job, 6, "Close enough.")
+    for state in ("picked", "resume_ready", "applying"):
+        jobs.move(job, state)
+    jobs.move(job, "paused", 'a sign-in or a new account, in the Chrome tab "Apply"')
+
+    cli.main(["questions"])
+    said = capsys.readouterr().out
+    assert f"They are in the browser data/settings.json names (chrome_browser {HOME_ID}); the other jobs go on." in said
+    assert "remotedesktop" not in said
+    report = machine.data.parent / "jobs" / str(job) / "report.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"result": "paused", "needs": "sign_in", "tab": "Apply", "browser": {
+        "device_id": HOME_ID, "name": "Browser 2", "system": "macOS", "on_this_computer": False}}))
+    cli.main(["questions"])
+    assert "They are in Chrome on Browser 2 (macOS); the other jobs go on." in capsys.readouterr().out
+
+
 def naming(machine: Machine, device: str) -> None:
     (machine.data / "settings.json").write_text(json.dumps({**SETTINGS, "chrome_browser": device}))
 

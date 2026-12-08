@@ -55,9 +55,11 @@ LinkedIn's list of conversations has no links: a conversation opens only when yo
 the list. You click with the computer tool, and this run lets that tool do only these actions:
 `left_click` (without modifier keys), `scroll`, `scroll_to`, `screenshot`, `zoom` and `wait`.
 Any other action, `type` and `key` among them, is refused, and you need none. A `left_click`
-goes through only with a `ref`, never a coordinate, and only when a read_page or find of your
-tab since its last navigate or click showed that ref as a `listitem`: a conversation in the
-list.
+goes through only with a `ref`, never a coordinate, and only when a read_page of your tab since
+its last navigate or click showed that ref as a `listitem` of the list of conversations: a find
+shows no list and never lets a click through, nor does a read_page given a `depth` or a
+`filter` that leaves out what is inside the list, and an item of another list (the site's
+navigation, the messages, the suggested replies) is refused.
 
 1. Open a new tab of your own (tabs_create_mcp) and go to `https://www.linkedin.com/messaging/`
    in it. Wait 2 seconds for the list of conversations.

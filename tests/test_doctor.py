@@ -10,10 +10,12 @@ from __future__ import annotations
 import dataclasses
 import json
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from job_hunt import cli as hunt_cli
 from job_hunt.career import career_from_resume, write_career
 from job_hunt.doctor import BROWSER_MODEL, LIST_BROWSERS, NATIVE_HOST, Machine, doctor, remote_desktop_ready
 
@@ -468,6 +470,90 @@ def test_hunt_questions_carries_the_link_only_on_a_machine_with_remote_desktop(
 # The one browser data/settings.json names (`chrome_browser`)
 
 WORK_ID, HOME_ID = "0b6c9a52-1111-4a2b-9c3d-000000000001", "0b6c9a52-1111-4a2b-9c3d-000000000002"
+# Taken before the tests' stand-in replaces it (conftest.py).
+REAL_VERDICT = hunt_cli.verdict
+
+
+def test_hunt_questions_names_the_browser_the_settings_name_and_never_this_computer_s(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from job_hunt import cli
+    from job_hunt.jobs import FoundJob, JobsList
+
+    machine, _ = everything_ready(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", machine.data.parent)
+    monkeypatch.setattr(cli, "DATA", machine.data)
+    monkeypatch.setattr(cli, "this_machine", lambda: machine)
+    (machine.data / "settings.json").write_text(json.dumps({**SETTINGS, "chrome_browser": HOME_ID}))
+    jobs = JobsList(machine.data / "jobs.db")
+    job = jobs.add(FoundJob(link="https://example.com/jobs/1", title="SDET", company="Example Labs",
+                            place="Durham, NC", remote="hybrid", board="linkedin", email_id="1",
+                            email_date="2026-11-17T07:00:00+00:00", area="Raleigh-Durham-Chapel Hill"),
+                   kind="company_site")
+    assert job is not None
+    jobs.score(job, 6, "Close enough.")
+    for state in ("picked", "resume_ready", "applying"):
+        jobs.move(job, state)
+    jobs.move(job, "paused", 'a sign-in or a new account, in the Chrome tab "Apply"')
+
+    cli.main(["questions"])
+    said = capsys.readouterr().out
+    assert f"They are in the browser data/settings.json names (chrome_browser {HOME_ID}); the other jobs go on." in said
+    assert "remotedesktop" not in said
+    report = machine.data.parent / "jobs" / str(job) / "report.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"result": "paused", "needs": "sign_in", "tab": "Apply", "browser": {
+        "device_id": HOME_ID, "name": "Browser 2", "system": "macOS", "on_this_computer": False}}))
+    cli.main(["questions"])
+    assert "They are in Chrome on Browser 2 (macOS); the other jobs go on." in capsys.readouterr().out
+
+
+def test_hunt_questions_asks_a_captcha_in_the_browser_named_only_after_a_reply_in_the_chat(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from job_hunt import cli
+    from job_hunt.jobs import FoundJob, JobsList
+
+    machine, _ = everything_ready(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", machine.data.parent)
+    monkeypatch.setattr(cli, "DATA", machine.data)
+    monkeypatch.setattr(cli, "this_machine", lambda: machine)
+    (machine.data / "settings.json").write_text(json.dumps({**SETTINGS, "chrome_browser": HOME_ID}))
+    noon = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+    ran: list[list[str]] = []
+
+    def in_use(command: list[str]) -> subprocess.CompletedProcess[str]:
+        # This computer answers as used a second ago and not locked, were it ever asked.
+        ran.append(command)
+        said = {"gdbus": "(uint64 1000,)", "loginctl": "no"}.get(command[0], "")
+        return subprocess.CompletedProcess(command, 0, said + "\n", "")
+
+    real = cli.available
+    monkeypatch.setattr(cli, "available", lambda data, settings, **given: real(
+        data, settings, **(given | {"run": in_use, "clock": lambda: noon})))
+    monkeypatch.setattr(cli, "verdict", REAL_VERDICT)
+    jobs = JobsList(machine.data / "jobs.db")
+    job = jobs.add(FoundJob(link="https://example.com/jobs/1", title="SDET", company="Example Labs",
+                            place="Durham, NC", remote="hybrid", board="linkedin", email_id="1",
+                            email_date="2026-11-17T07:00:00+00:00", area="Raleigh-Durham-Chapel Hill"),
+                   kind="company_site")
+    assert job is not None
+    jobs.score(job, 6, "Close enough.")
+    for state in ("picked", "resume_ready", "applying"):
+        jobs.move(job, state)
+    jobs.move(job, "paused", 'a CAPTCHA solved, in the Chrome tab "Apply"')
+    report = machine.data.parent / "jobs" / str(job) / "report.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"result": "paused", "needs": "captcha", "tab": "Apply", "browser": {
+        "device_id": HOME_ID, "name": "Browser 2", "system": "macOS", "on_this_computer": False}}))
+
+    cli.main(["questions"])
+    assert "CAPTCHAs (" not in capsys.readouterr().out
+    assert ran == []
+    (machine.data / "chat-reply").write_text((noon - timedelta(minutes=1)).isoformat())
+    cli.main(["questions"])
+    said = capsys.readouterr().out
+    assert "CAPTCHAs (1): 1 application waits" in said
+    assert "  They are in Chrome on Browser 2 (macOS)." in said
+    assert "remotedesktop" not in said and "this computer" not in said
 
 
 def naming(machine: Machine, device: str) -> None:

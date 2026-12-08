@@ -600,7 +600,7 @@ def _questions(args: argparse.Namespace) -> int:
     plan = day_plan()
     print(questions(JobsList(DATA / "jobs.db"), DATA, Threads(DATA / "jobs.db"), Notes(DATA / "jobs.db"),
                     notes_daily(), remote_desktop=remote_desktop_ready(this_machine()), available=verdict,
-                    auto_from=plan.auto_from if plan is not None else None), end="")
+                    auto_from=plan.auto_from if plan is not None else None, browser=chrome_browser()), end="")
     return 0
 
 

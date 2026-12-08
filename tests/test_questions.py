@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import pytest
 from job_hunt.available import Verdict
 from job_hunt.jobs import FoundJob, JobsList
 from job_hunt.morning import log_failure
-from job_hunt.questions import anything_waiting, questions
+from job_hunt.questions import anything_waiting, browser_named, questions
 from movable_clock import MovableClock
 
 
@@ -278,3 +280,144 @@ def test_a_try_again_not_due_yet_is_no_unfinished_application(
     assert not anything_waiting(jobs, tmp_path / "data")
     clock.advance(hours=3)
     assert "Unfinished applications (1): run hunt apply" in questions(jobs, tmp_path / "data")
+
+
+# The one browser data/settings.json names (`chrome_browser`)
+
+DEVICE, OTHER = "0b6c9a52-1111-4a2b-9c3d-000000000002", "0b6c9a52-1111-4a2b-9c3d-000000000001"
+
+
+def _report(root: Path, path: str, device: str, name: str, system: str | None = "macOS", age: int = 0,
+            result: str = "applied") -> None:
+    report = root / "jobs" / path
+    report.parent.mkdir(parents=True, exist_ok=True)
+    used = {"device_id": device, "name": name, "on_this_computer": False} | ({"system": system} if system else {})
+    paused = {"needs": "captcha", "tab": "Apply · Example Labs", "tab_id": 7} if result == "paused" else {}
+    report.write_text(json.dumps({"result": result, **paused, "browser": used}))
+    # Older by `age` minutes.
+    when = datetime(2026, 11, 18, 12, 0, tzinfo=UTC).timestamp() - age * 60
+    os.utime(report, (when, when))
+
+
+def test_with_a_browser_named_a_captcha_is_in_that_browser_and_never_this_computer_s(
+        jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET", CAPTCHA)
+    _report(tmp_path, f"{job}/report.json", DEVICE, "Browser 2", result="paused")
+    chatting = lambda: _free("you replied in the chat just now", from_afar=True)
+
+    for ready in (True, False):
+        text = questions(jobs, tmp_path / "data", available=chatting, remote_desktop=ready, browser=DEVICE)
+        assert "  They are in Chrome on Browser 2 (macOS)." in text
+        assert "remotedesktop" not in text and "this computer" not in text and "another browser" not in text
+
+
+def test_with_a_browser_named_a_pause_that_needs_chrome_is_in_that_browser(jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET")
+    _report(tmp_path, f"{job}/report.json", DEVICE, "Browser 2", result="paused")
+
+    for ready in (True, False):
+        text = questions(jobs, tmp_path / "data", remote_desktop=ready, browser=DEVICE)
+        assert text.endswith("\n  They are in Chrome on Browser 2 (macOS); the other jobs go on.\n")
+        assert "remotedesktop" not in text and "this computer" not in text and "at the computer" not in text
+
+
+def test_a_job_paused_in_another_browser_before_the_setting_starts_again_in_the_one_named(
+        jobs: JobsList, tmp_path: Path) -> None:
+    here = _paused(jobs, 1, "SDET", CAPTCHA)
+    _report(tmp_path, f"{here}/report.json", DEVICE, "Browser 2", result="paused")
+    there = _paused(jobs, 2, "QA Lead", CAPTCHA)
+    _report(tmp_path, f"{there}/report.json", OTHER, "Browser 1", result="paused", age=60)
+    chatting = lambda: _free("you replied in the chat just now", from_afar=True)
+
+    text = questions(jobs, tmp_path / "data", available=chatting, browser=DEVICE)
+    assert text.endswith(f"\n  They are in Chrome on Browser 2 (macOS).\n  Job {there} paused in another browser, before "
+                         "data/settings.json named this one: done starts it again in a new tab of Chrome on "
+                         "Browser 2 (macOS).\n")
+    # All of them elsewhere: no tab is in the browser named.
+    jobs.move(here, "applying")
+    jobs.move(here, "paused", SIGN_IN)
+    _report(tmp_path, f"{here}/report.json", OTHER, "Browser 1", result="paused", age=60)
+    _report(tmp_path, "9/note-sent.json", DEVICE, "Browser 2", age=90)
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "They are in" not in text
+    assert text.endswith(f"\n  Job {here} paused in another browser, before data/settings.json named this one: done starts "
+                         "it again in a new tab of Chrome on Browser 2 (macOS).\n")
+
+
+def _raw(root: Path, job: int, report: dict) -> None:
+    path = root / "jobs" / str(job) / "report.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report))
+
+
+def test_jobs_paused_before_reports_named_a_browser_start_again_each_in_the_one_named(
+        jobs: JobsList, tmp_path: Path) -> None:
+    first, second = _paused(jobs, 1, "SDET"), _paused(jobs, 2, "QA Lead")
+    for job in (first, second):
+        _raw(tmp_path, job, {"result": "paused", "needs": "sign_in", "tab": "Apply"})
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "They are in" not in text
+    assert text.endswith(f"\n  Jobs {first}, {second} paused in another browser, before data/settings.json named this "
+                         f"one: done starts each again in a new tab of the browser data/settings.json names "
+                         f"(chrome_browser {DEVICE}).\n")
+
+
+def test_a_pause_for_the_browser_named_itself_has_no_tab_in_another_browser(jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET", f"Chrome open, with the Claude extension connected, in the browser "
+                                    f"data/settings.json names (chrome_browser {DEVICE})")
+    _raw(tmp_path, job, {"result": "paused", "needs": "chrome", "connected": "none"})
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "another browser" not in text
+    assert text.endswith("; the other jobs go on.\n")
+
+
+def test_an_application_maybe_sent_in_another_browser_is_looked_at_there_and_never_started_again(
+        jobs: JobsList, tmp_path: Path) -> None:
+    unsure = 'a look in Chrome whether it was sent, in the Chrome tab "Apply"'
+    mac, here = _paused(jobs, 1, "SDET", unsure), _paused(jobs, 2, "QA Lead", unsure)
+    _raw(tmp_path, mac, {"result": "paused", "needs": "check_sent", "tab": "Apply", "browser": {
+        "device_id": OTHER, "name": "Browser 1", "system": "macOS", "on_this_computer": False}})
+    _raw(tmp_path, here, {"result": "paused", "needs": "check_sent", "tab": "Apply", "browser": {
+        "device_id": "0b6c9a52-1111-4a2b-9c3d-000000000003", "name": "", "on_this_computer": True}})
+    _report(tmp_path, "9/note-sent.json", DEVICE, "Browser 2")
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "done starts" not in text and "They are in" not in text
+    assert f"(then: hunt applied {mac} if it was sent, hunt resume-job {mac} if not)" in text
+    assert text.endswith(f"\n  Job {mac} paused in Chrome on Browser 1 (macOS), before data/settings.json named this "
+                         f"one: look there whether it was sent.\n  Job {here} paused in this computer's Chrome, before "
+                         "data/settings.json named this one: look there whether it was sent.\n")
+
+
+def test_with_a_browser_named_a_pause_for_an_answer_alone_names_no_browser(jobs: JobsList, tmp_path: Path) -> None:
+    job = _paused(jobs, 1, "SDET")
+    jobs.move(job, "applying")
+    jobs.move(job, "paused", 'an answer to "Notice period?", in the Chrome tab "Apply · Example Labs"')
+
+    text = questions(jobs, tmp_path / "data", browser=DEVICE)
+    assert "They are in" not in text and "another browser" not in text
+
+
+def test_the_browser_named_is_called_by_the_latest_report_that_named_it(tmp_path: Path) -> None:
+    _report(tmp_path, "1/report.json", DEVICE, "Browser 1", age=30)
+    _report(tmp_path, "2/note-sent.json", DEVICE, "Browser 2", age=20)
+    _report(tmp_path, "replies/3/sent.json", DEVICE, "Work Chrome", system="Windows", age=10)
+    # A newer report of another browser does not name this one, nor one without its system.
+    _report(tmp_path, "4/report.json", OTHER, "Browser 9", age=0)
+    _report(tmp_path, "5/report.json", DEVICE, "Browser 5", system=None, age=0)
+
+    assert browser_named(tmp_path, DEVICE) == "Chrome on Work Chrome (Windows)"
+
+
+def test_a_browser_no_report_named_is_called_by_its_device_id(tmp_path: Path) -> None:
+    assert browser_named(tmp_path, DEVICE) == f"the browser data/settings.json names (chrome_browser {DEVICE})"
+    _report(tmp_path, "4/report.json", OTHER, "Browser 9")
+    # A report that cannot be read, is no object, or names the browser without a name, is passed over.
+    for number, text in enumerate([b"{cut off", b"[1]", b"\xff\xfe", b'{"browser": "Browser 2"}',
+                                   json.dumps({"browser": {"device_id": DEVICE, "name": "", "system": "macOS"}}).encode()],
+                                  start=5):
+        (tmp_path / "jobs" / str(number)).mkdir()
+        (tmp_path / "jobs" / str(number) / "report.json").write_bytes(text)
+    assert browser_named(tmp_path, DEVICE) == f"the browser data/settings.json names (chrome_browser {DEVICE})"
